@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "906746295511",
+    "project_id": "handy-acumen-891ww",
+    "storage_bucket": "handy-acumen-891ww.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:906746295511:android:7f5540fb51052247f9ec92",
+        "android_client_info": {
+          "package_name": "com.safetytrackpro.app"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "906746295511-vgaprvc1kt7uq1d3kp42m6l3r3g37qci.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.safetytrackpro.app",
+            "certificate_hash": "8924ffa56b6164251a3f454f7a11da9bcecf52a2"
+          }
+        },
+        {
+          "client_id": "906746295511-1mjm8vcdv3r90pbusbtmkivjh7sdqbku.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAhHPIzvtJ6_hZ_9XSxT1vBc9hXaRKAJSc"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "906746295511-1mjm8vcdv3r90pbusbtmkivjh7sdqbku.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
