@@ -1,0 +1,6 @@
+{
+  "name": "SafetyTrack Pro",
+  "description": "Industrial safety management mobile application for field attendance verification, daily safety reporting, and multi-site compliance oversight.",
+  "requestFramePermissions": ["camera", "geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

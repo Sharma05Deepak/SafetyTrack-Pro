@@ -1,0 +1,405 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Pillar 0: Global Default-Deny Catch-All
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // Global Hardened Primitives
+    // =========================================================================
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isVerifiedUser() && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        (request.auth.token.email is string && request.auth.token.email.lower() == 'ds979896@gmail.com') ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_-]+$');
+    }
+
+    function isValidEmployeeId(empId) {
+      return empId is string && empId.size() >= 3 && empId.size() <= 32 && empId.matches('^[A-Z0-9-]+$');
+    }
+
+    function isValidDateKey(dateKey) {
+      return dateKey is string && dateKey.size() == 10 && dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function isValidGpsFix(gps) {
+      return gps is map &&
+        gps.keys().hasAll(['latitude', 'longitude', 'accuracyMeters', 'capturedAtIso', 'source']) &&
+        gps.keys().hasOnly(['latitude', 'longitude', 'accuracyMeters', 'capturedAtIso', 'source']) &&
+        gps.latitude is number && gps.latitude >= -90 && gps.latitude <= 90 &&
+        gps.longitude is number && gps.longitude >= -180 && gps.longitude <= 180 &&
+        gps.accuracyMeters is number && gps.accuracyMeters > 0 && gps.accuracyMeters <= 5000 &&
+        gps.capturedAtIso is string && gps.capturedAtIso.size() >= 10 && gps.capturedAtIso.size() <= 40 &&
+        gps.source is string && gps.source in ['device_foreground', 'demo_site_gps'];
+    }
+
+    function isValidAttendancePunch(punch) {
+      return punch is map &&
+        punch.keys().hasAll(['timestampIso', 'photoUrl', 'photoSourceLabel', 'gps', 'validationStatus']) &&
+        punch.keys().hasOnly(['timestampIso', 'photoUrl', 'photoSourceLabel', 'gps', 'validationStatus']) &&
+        punch.timestampIso is string && punch.timestampIso.size() >= 10 && punch.timestampIso.size() <= 40 &&
+        punch.photoUrl is string && punch.photoUrl.size() >= 1 && punch.photoUrl.size() <= 45000 &&
+        punch.photoSourceLabel is string && punch.photoSourceLabel.size() >= 1 && punch.photoSourceLabel.size() <= 120 &&
+        isValidGpsFix(punch.gps) &&
+        punch.validationStatus is string && punch.validationStatus == 'server_verified';
+    }
+
+    // =========================================================================
+    // Entity Validation Blueprints (Anti-Update-Gap)
+    // =========================================================================
+    function isValidProject(data) {
+      return data.keys().hasAll([
+          'code', 'name', 'location', 'defaultSiteArea', 'leadSupervisor',
+          'referenceLat', 'referenceLng', 'isActive', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'code', 'name', 'location', 'defaultSiteArea', 'leadSupervisor',
+          'referenceLat', 'referenceLng', 'isActive', 'createdAt'
+        ]) &&
+        data.code is string && data.code.size() >= 2 && data.code.size() <= 24 && data.code.matches('^[A-Z0-9-]+$') &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 120 &&
+        data.location is string && data.location.size() >= 2 && data.location.size() <= 160 &&
+        data.defaultSiteArea is string && data.defaultSiteArea.size() >= 2 && data.defaultSiteArea.size() <= 120 &&
+        data.leadSupervisor is string && data.leadSupervisor.size() >= 2 && data.leadSupervisor.size() <= 100 &&
+        data.referenceLat is number && data.referenceLat >= -90 && data.referenceLat <= 90 &&
+        data.referenceLng is number && data.referenceLng >= -180 && data.referenceLng <= 180 &&
+        data.isActive is bool &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidUserProfile(data, expectedUid) {
+      return data.keys().hasAll([
+          'uid', 'employeeId', 'fullName', 'role', 'jobTitle',
+          'assignedProjectId', 'assignedSiteArea', 'shiftWindow',
+          'certificationCode', 'avatarUrl', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'employeeId', 'fullName', 'role', 'jobTitle',
+          'assignedProjectId', 'assignedSiteArea', 'shiftWindow',
+          'certificationCode', 'avatarUrl', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) && data.uid == expectedUid &&
+        isValidEmployeeId(data.employeeId) &&
+        data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 100 &&
+        data.role is string && data.role in ['steward', 'admin'] &&
+        data.jobTitle is string && data.jobTitle.size() >= 2 && data.jobTitle.size() <= 100 &&
+        isValidId(data.assignedProjectId) &&
+        data.assignedSiteArea is string && data.assignedSiteArea.size() >= 2 && data.assignedSiteArea.size() <= 120 &&
+        data.shiftWindow is string && data.shiftWindow.size() >= 2 && data.shiftWindow.size() <= 80 &&
+        data.certificationCode is string && data.certificationCode.size() >= 2 && data.certificationCode.size() <= 120 &&
+        data.avatarUrl is string && data.avatarUrl.size() >= 1 && data.avatarUrl.size() <= 500 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPrivateContact(data, expectedUid) {
+      return data.keys().hasAll(['uid', 'email', 'phone', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'phone', 'updatedAt']) &&
+        isValidId(data.uid) && data.uid == expectedUid &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        data.phone is string && data.phone.size() >= 3 && data.phone.size() <= 40 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAdminGrant(data, expectedUid) {
+      return data.keys().hasAll(['uid', 'grantedBy', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'grantedBy', 'createdAt']) &&
+        isValidId(data.uid) && data.uid == expectedUid &&
+        isValidId(data.grantedBy) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAttendanceRecord(data, requireCheckOut) {
+      return data.keys().hasAll([
+          'uid', 'employeeId', 'employeeName', 'projectId', 'projectName',
+          'dateKey', 'status', 'checkIn', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'employeeId', 'employeeName', 'projectId', 'projectName',
+          'dateKey', 'status', 'checkIn', 'checkOut', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        isValidEmployeeId(data.employeeId) &&
+        data.employeeName is string && data.employeeName.size() >= 2 && data.employeeName.size() <= 100 &&
+        isValidId(data.projectId) &&
+        data.projectName is string && data.projectName.size() >= 2 && data.projectName.size() <= 120 &&
+        isValidDateKey(data.dateKey) &&
+        data.status is string && data.status in ['on_duty', 'shift_completed'] &&
+        isValidAttendancePunch(data.checkIn) &&
+        (
+          (!requireCheckOut && !('checkOut' in data) && data.status == 'on_duty') ||
+          (requireCheckOut && ('checkOut' in data) && isValidAttendancePunch(data.checkOut) && data.status == 'shift_completed')
+        ) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSafetyCategory(cat) {
+      return cat is string && cat in [
+        'Toolbox Talk',
+        'Site Inspection',
+        'Safety Observation',
+        'Unsafe Act',
+        'Unsafe Condition',
+        'PTW Monitoring',
+        'PPE Compliance',
+        'Safety Training',
+        'Emergency Drill',
+        'Other'
+      ];
+    }
+
+    function isValidSafetyReport(data) {
+      return data.keys().hasAll([
+          'uid', 'employeeId', 'employeeName', 'category', 'projectId',
+          'projectName', 'siteArea', 'description', 'correctiveAction',
+          'dateKey', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'employeeId', 'employeeName', 'category', 'projectId',
+          'projectName', 'siteArea', 'description', 'correctiveAction',
+          'photoUrl', 'dateKey', 'status', 'reviewedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        isValidEmployeeId(data.employeeId) &&
+        data.employeeName is string && data.employeeName.size() >= 2 && data.employeeName.size() <= 100 &&
+        isValidSafetyCategory(data.category) &&
+        isValidId(data.projectId) &&
+        data.projectName is string && data.projectName.size() >= 2 && data.projectName.size() <= 120 &&
+        data.siteArea is string && data.siteArea.size() >= 2 && data.siteArea.size() <= 120 &&
+        data.description is string && data.description.size() >= 10 && data.description.size() <= 2000 &&
+        data.correctiveAction is string && data.correctiveAction.size() >= 5 && data.correctiveAction.size() <= 2000 &&
+        (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 45000)) &&
+        isValidDateKey(data.dateKey) &&
+        data.status is string && data.status in ['pending', 'approved', 'follow_up'] &&
+        (!('reviewedBy' in data) || (data.reviewedBy is string && data.reviewedBy.size() >= 2 && data.reviewedBy.size() <= 100)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll([
+          'actorUid', 'actorEmployeeId', 'actorName', 'action',
+          'target', 'outcome', 'detail', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'actorUid', 'actorEmployeeId', 'actorName', 'action',
+          'target', 'outcome', 'detail', 'createdAt'
+        ]) &&
+        isValidId(data.actorUid) &&
+        isValidEmployeeId(data.actorEmployeeId) &&
+        data.actorName is string && data.actorName.size() >= 2 && data.actorName.size() <= 100 &&
+        data.action is string && data.action.size() >= 2 && data.action.size() <= 120 &&
+        data.target is string && data.target.size() >= 1 && data.target.size() <= 160 &&
+        data.outcome is string && data.outcome in ['confirmed', 'blocked', 'reviewed'] &&
+        data.detail is string && data.detail.size() >= 2 && data.detail.size() <= 500 &&
+        data.createdAt is timestamp;
+    }
+
+    // =========================================================================
+    // Collection Rules
+    // =========================================================================
+
+    match /projects/{projectId} {
+      allow get: if isVerifiedUser() && isValidId(projectId);
+      allow list: if isVerifiedUser() && resource.data.isActive == true;
+      allow create: if isAdmin() && isValidId(projectId) &&
+        isValidProject(incoming()) &&
+        incoming().createdAt == request.time;
+      allow update: if isAdmin() && isValidId(projectId) &&
+        isValidProject(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'code', 'name', 'location', 'defaultSiteArea', 'leadSupervisor',
+          'referenceLat', 'referenceLng', 'isActive'
+        ]);
+      allow delete: if isAdmin() && isValidId(projectId);
+    }
+
+    match /admins/{uid} {
+      allow get: if isVerifiedUser() && isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if false;
+      allow create: if isAdmin() && isValidId(uid) &&
+        isValidAdminGrant(incoming(), uid) &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(uid);
+    }
+
+    match /users/{uid} {
+      allow get: if isVerifiedUser() && isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isVerifiedUser() && (resource.data.uid == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser() && isValidId(uid) &&
+        isValidUserProfile(incoming(), uid) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          (isOwner(uid) && incoming().role == 'steward') ||
+          isAdmin()
+        ) &&
+        (
+          incoming().assignedProjectId == 'unassigned' ||
+          exists(/databases/$(database)/documents/projects/$(incoming().assignedProjectId))
+        );
+      allow update: if isVerifiedUser() && isValidId(uid) &&
+        isValidUserProfile(incoming(), uid) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'employeeId', 'fullName', 'role', 'jobTitle', 'assignedProjectId',
+              'assignedSiteArea', 'shiftWindow', 'certificationCode', 'avatarUrl', 'updatedAt'
+            ])
+          ) ||
+          (
+            isOwner(uid) &&
+            incoming().role == existing().role &&
+            incoming().employeeId == existing().employeeId &&
+            incoming().assignedProjectId == existing().assignedProjectId &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'fullName', 'jobTitle', 'assignedSiteArea', 'shiftWindow',
+              'certificationCode', 'avatarUrl', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(uid);
+
+      // Pillar 6: Isolated PII Subcollection (email, phone)
+      match /private/{docId} {
+        allow get: if isVerifiedUser() && isValidId(uid) && isValidId(docId) && (isOwner(uid) || isAdmin());
+        allow list: if false;
+        allow create: if isVerifiedUser() && isValidId(uid) && docId == 'contact' &&
+          (isOwner(uid) || isAdmin()) &&
+          isValidPrivateContact(incoming(), uid) &&
+          incoming().updatedAt == request.time;
+        allow update: if isVerifiedUser() && isValidId(uid) && docId == 'contact' &&
+          (isOwner(uid) || isAdmin()) &&
+          isValidPrivateContact(incoming(), uid) &&
+          incoming().uid == existing().uid &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['email', 'phone', 'updatedAt']);
+        allow delete: if isAdmin() && isValidId(uid) && isValidId(docId);
+      }
+    }
+
+    match /attendance/{attendanceId} {
+      allow get: if isVerifiedUser() && isValidId(attendanceId) && (
+        isAdmin() ||
+        (resource == null && attendanceId.matches('^' + request.auth.uid + '_[0-9]{4}-[0-9]{2}-[0-9]{2}$')) ||
+        (resource != null && existing().uid == request.auth.uid)
+      );
+      allow list: if isVerifiedUser() &&
+        (resource.data.uid == request.auth.uid || isAdmin());
+
+      // Action: Attendance IN (Deterministic ID {uid}_{YYYY-MM-DD} prevents duplicate IN server-side)
+      allow create: if isVerifiedUser() && isValidId(attendanceId) &&
+        isValidAttendanceRecord(incoming(), false) &&
+        incoming().uid == request.auth.uid &&
+        attendanceId == request.auth.uid + '_' + incoming().dateKey &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/projects/$(incoming().projectId));
+
+      // Action: Attendance OUT (Steward locks terminal state 'shift_completed') or Admin full edit
+      allow update: if isVerifiedUser() && isValidId(attendanceId) &&
+        incoming().uid == existing().uid &&
+        incoming().employeeId == existing().employeeId &&
+        incoming().dateKey == existing().dateKey &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            isValidAttendanceRecord(incoming(), true) &&
+            incoming().projectId == existing().projectId &&
+            incoming().checkIn == existing().checkIn &&
+            existing().uid == request.auth.uid &&
+            existing().status == 'on_duty' &&
+            incoming().status == 'shift_completed' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['checkOut', 'status', 'updatedAt'])
+          ) ||
+          (
+            isAdmin() &&
+            isValidAttendanceRecord(incoming(), incoming().status == 'shift_completed') &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'projectId', 'projectName', 'employeeName', 'checkIn', 'checkOut', 'status', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(attendanceId);
+    }
+
+    match /safety_reports/{reportId} {
+      allow get: if isVerifiedUser() && isValidId(reportId) &&
+        (existing().uid == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser() &&
+        (resource.data.uid == request.auth.uid || isAdmin());
+
+      allow create: if isVerifiedUser() && isValidId(reportId) &&
+        isValidSafetyReport(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        incoming().status == 'pending' &&
+        !('reviewedBy' in incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/projects/$(incoming().projectId));
+
+      allow update: if isVerifiedUser() && isValidId(reportId) &&
+        isValidSafetyReport(incoming()) &&
+        isAdmin() &&
+        incoming().uid == existing().uid &&
+        incoming().employeeId == existing().employeeId &&
+        incoming().dateKey == existing().dateKey &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'category', 'projectId', 'projectName', 'siteArea', 'description',
+          'correctiveAction', 'photoUrl', 'status', 'reviewedBy', 'updatedAt'
+        ]);
+
+      allow delete: if isAdmin() && isValidId(reportId);
+    }
+
+    match /audit_logs/{logId} {
+      allow get: if isVerifiedUser() && isValidId(logId) &&
+        (existing().actorUid == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser() &&
+        (resource.data.actorUid == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser() && isValidId(logId) &&
+        isValidAuditLog(incoming()) &&
+        incoming().actorUid == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+  }
+}

@@ -1,0 +1,42 @@
+{
+  "packageId": "com.safetytrackpro.app",
+  "host": "sharma05deepak.github.io",
+  "name": "SafetyTrack Pro",
+  "launcherName": "SafetyTrack",
+  "display": "standalone",
+  "themeColor": "#0B4DA2",
+  "themeColorDark": "#083A7E",
+  "navigationColor": "#FFFFFF",
+  "navigationColorDark": "#1F2421",
+  "navigationDividerColor": "#E2E6E3",
+  "navigationDividerColorDark": "#1F2421",
+  "backgroundColor": "#FFFFFF",
+  "enableNotifications": false,
+  "startUrl": "/SafetyTrack-Pro/",
+  "iconUrl": "https://sharma05deepak.github.io/SafetyTrack-Pro/pwa-512x512.png",
+  "maskableIconUrl": "https://sharma05deepak.github.io/SafetyTrack-Pro/pwa-maskable-512x512.png",
+  "splashScreenFadeOutDuration": 300,
+  "signingKey": {
+    "path": "./android.keystore",
+    "alias": "safetytrack"
+  },
+  "appVersionName": "1.0.1",
+  "appVersionCode": 2,
+  "shortcuts": [],
+  "generatorApp": "bubblewrap-cli",
+  "webManifestUrl": "https://sharma05deepak.github.io/SafetyTrack-Pro/manifest.webmanifest",
+  "fallbackType": "customtabs",
+  "features": {
+    "locationDelegation": {
+      "enabled": true
+    }
+  },
+  "alphaDependencies": {
+    "enabled": false
+  },
+  "enableSiteSettingsShortcut": true,
+  "isChromeOSOnly": false,
+  "isMetaQuest": false,
+  "minSdkVersion": 24,
+  "orientation": "portrait"
+}

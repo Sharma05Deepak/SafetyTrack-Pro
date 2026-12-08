@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">SafetyTrack Pro</string>
+    <string name="title_activity_main">SafetyTrack Pro</string>
+    <string name="package_name">com.safetytrackpro.app</string>
+    <string name="custom_url_scheme">com.safetytrackpro.app</string>
+</resources>

@@ -1,0 +1,222 @@
+name: Build SafetyTrack Pro Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js 24 (Required by Capacitor 9)
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+
+      - name: Set up Java 21 (Required by Gradle 9 & AGP 9)
+        uses: actions/setup-java@v6
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Configure Android SDK & Install Android 37
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          mkdir -p "$SDK_ROOT"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+
+          SDKMANAGER=""
+          for candidate in \
+            "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" \
+            "$SDK_ROOT"/cmdline-tools/*/bin/sdkmanager; do
+            if [ -x "$candidate" ]; then
+              SDKMANAGER="$candidate"
+              break
+            fi
+          done
+
+          if [ -z "$SDKMANAGER" ]; then
+            echo "Installing Android command-line tools..."
+            curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o /tmp/cmdline-tools.zip
+            mkdir -p "$SDK_ROOT/cmdline-tools/tmp"
+            unzip -q /tmp/cmdline-tools.zip -d "$SDK_ROOT/cmdline-tools/tmp"
+            rm -rf "$SDK_ROOT/cmdline-tools/latest"
+            mv "$SDK_ROOT/cmdline-tools/tmp/cmdline-tools" "$SDK_ROOT/cmdline-tools/latest"
+            rm -rf "$SDK_ROOT/cmdline-tools/tmp" /tmp/cmdline-tools.zip
+            SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          fi
+
+          echo "Using sdkmanager at: $SDKMANAGER"
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install \
+            "platform-tools" \
+            "platforms;android-37.0" \
+            "build-tools;37.0.0"
+
+      - name: Install Node dependencies
+        run: npm install
+
+      - name: Build React application (Bundled Offline Assets)
+        env:
+          VITE_BASE_PATH: '/'
+        run: npm run build
+
+      - name: Prepare Android Native Project (Preserve NativeGoogleAuth & Keystore)
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          # 1. Back up all custom Android files before scaffolding missing Gradle files
+          rm -rf /tmp/android-custom
+          mkdir -p /tmp/android-custom
+          CUSTOM_FILES=(
+            "app/build.gradle"
+            "app/debug.keystore"
+            "app/debug.keystore.b64"
+            "app/src/main/AndroidManifest.xml"
+            "app/src/main/java/com/safetytrackpro/app/MainActivity.java"
+            "app/src/main/java/com/safetytrackpro/app/NativeGoogleAuthPlugin.java"
+            "app/src/main/res/values/colors.xml"
+            "app/src/main/res/values/strings.xml"
+            "variables.gradle"
+          )
+
+          for rel in "${CUSTOM_FILES[@]}"; do
+            if [ -f "android/$rel" ]; then
+              mkdir -p "/tmp/android-custom/$(dirname "$rel")"
+              cp "android/$rel" "/tmp/android-custom/$rel"
+            fi
+          done
+
+          # 2. If Gradle wrapper or project root files are missing from Git, scaffold via Capacitor
+          if [ ! -f "android/gradlew" ] || [ ! -f "android/settings.gradle" ] || [ ! -f "android/build.gradle" ]; then
+            echo "Scaffolding missing Gradle wrapper & Android base files via Capacitor..."
+            rm -rf android
+            npx cap add android
+          fi
+
+          # 3. Restore ALL custom native files on top of the scaffolded Android project
+          for rel in "${CUSTOM_FILES[@]}"; do
+            if [ -f "/tmp/android-custom/$rel" ]; then
+              mkdir -p "android/$(dirname "$rel")"
+              cp "/tmp/android-custom/$rel" "android/$rel"
+            fi
+          done
+
+          # 4. Materialize deterministic debug.keystore from text Base64 if binary wasn't synced
+          if [ ! -f "android/app/debug.keystore" ] && [ -f "android/app/debug.keystore.b64" ]; then
+            base64 -d android/app/debug.keystore.b64 > android/app/debug.keystore
+          fi
+
+          # 5. Fail-fast assertions so a stripped APK can NEVER be built silently
+          test -f "android/app/src/main/java/com/safetytrackpro/app/NativeGoogleAuthPlugin.java"
+          grep -q "NativeGoogleAuthPlugin.class" "android/app/src/main/java/com/safetytrackpro/app/MainActivity.java"
+          grep -q "androidx.credentials:credentials" "android/app/build.gradle"
+          test -f "android/app/debug.keystore"
+
+          echo "Verified debug.keystore certificate fingerprints:"
+          keytool -list -v -keystore android/app/debug.keystore -storetype PKCS12 -storepass android -alias androiddebugkey | grep -E "SHA1:|SHA256:" || true
+
+          # 6. Sync web build & Capacitor config into android/
+          npx cap sync android
+
+      - name: Apply Custom SafetyTrack Pro Icons & Splash Screens
+        shell: bash
+        run: |
+          set -euo pipefail
+          ICON_SRC="public/pwa-512x512.png"
+          if [ ! -f "$ICON_SRC" ]; then
+            echo "Warning: $ICON_SRC not found, keeping default icons."
+            exit 0
+          fi
+
+          if ! command -v convert >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq imagemagick >/dev/null
+          fi
+
+          RES_DIR="android/app/src/main/res"
+
+          # Launcher icons (legacy + round + adaptive foreground)
+          declare -A MIPMAP_LEGACY=( [mdpi]=48 [hdpi]=72 [xhdpi]=96 [xxhdpi]=144 [xxxhdpi]=192 )
+          declare -A MIPMAP_FG=( [mdpi]=108 [hdpi]=162 [xhdpi]=216 [xxhdpi]=324 [xxxhdpi]=432 )
+
+          for dpi in mdpi hdpi xhdpi xxhdpi xxxhdpi; do
+            dir="$RES_DIR/mipmap-$dpi"
+            mkdir -p "$dir"
+            sz="${MIPMAP_LEGACY[$dpi]}"
+            fgsz="${MIPMAP_FG[$dpi]}"
+            innersz=$(( fgsz * 70 / 100 ))
+
+            convert "$ICON_SRC" -resize "${sz}x${sz}" "$dir/ic_launcher.png"
+            convert "$ICON_SRC" -resize "${sz}x${sz}" "$dir/ic_launcher_round.png"
+            convert -size "${fgsz}x${fgsz}" xc:none \
+              \( "$ICON_SRC" -resize "${innersz}x${innersz}" \) \
+              -gravity center -composite "$dir/ic_launcher_foreground.png"
+          done
+
+          mkdir -p "$RES_DIR/values" "$RES_DIR/mipmap-anydpi-v26"
+          cat > "$RES_DIR/values/ic_launcher_background.xml" <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <color name="ic_launcher_background">#FFFFFF</color>
+          </resources>
+          EOF
+
+          for xml in ic_launcher.xml ic_launcher_round.xml; do
+            cat > "$RES_DIR/mipmap-anydpi-v26/$xml" <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@color/ic_launcher_background"/>
+              <foreground android:drawable="@mipmap/ic_launcher_foreground"/>
+          </adaptive-icon>
+          EOF
+          done
+
+          # Clean white splash screens with centered SafetyTrack Pro logo
+          for splash in "$RES_DIR"/drawable*/splash.png; do
+            if [ -f "$splash" ]; then
+              dims=$(identify -format "%wx%h" "$splash")
+              w=${dims%x*}
+              h=${dims#*x}
+              min_dim=$(( w < h ? w : h ))
+              logo_sz=$(( min_dim * 42 / 100 ))
+              convert -size "${w}x${h}" xc:"#FFFFFF" \
+                \( "$ICON_SRC" -resize "${logo_sz}x${logo_sz}" \) \
+                -gravity center -composite "$splash"
+            fi
+          done
+
+      - name: Build Standalone Android APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd android
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleDebug
+
+      - name: Verify Signed APK & Prepare SafetyTrackPro.apk
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp android/app/build/outputs/apk/debug/app-debug.apk SafetyTrackPro.apk
+          keytool -printcert -jarfile SafetyTrackPro.apk | grep -E "SHA1:|SHA256:" || true
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: SafetyTrackPro-Android-APK
+          path: SafetyTrackPro.apk
+          if-no-files-found: error
+          retention-days: 90
