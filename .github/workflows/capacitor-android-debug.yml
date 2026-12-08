@@ -85,6 +85,7 @@ jobs:
             "app/build.gradle"
             "app/debug.keystore"
             "app/debug.keystore.b64"
+            "app/google-services.json"
             "app/src/main/AndroidManifest.xml"
             "app/src/main/java/com/safetytrackpro/app/MainActivity.java"
             "app/src/main/java/com/safetytrackpro/app/NativeGoogleAuthPlugin.java"
@@ -204,7 +205,7 @@ jobs:
           set -euo pipefail
           cd android
           chmod +x gradlew
-          ./gradlew --no-daemon assembleDebug
+          ./gradlew --no-daemon assembleDebug --stacktrace
 
       - name: Verify Signed APK & Prepare SafetyTrackPro.apk
         shell: bash
