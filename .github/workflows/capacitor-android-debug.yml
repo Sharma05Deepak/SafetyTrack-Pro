@@ -212,7 +212,7 @@ jobs:
         run: |
           set -euo pipefail
           cp android/app/build/outputs/apk/debug/app-debug.apk SafetyTrackPro.apk
-          keytool -printcert -jarfile SafetyTrackPro.apk | grep -E "SHA1:|SHA256:" || true
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs SafetyTrackPro.apk
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v7

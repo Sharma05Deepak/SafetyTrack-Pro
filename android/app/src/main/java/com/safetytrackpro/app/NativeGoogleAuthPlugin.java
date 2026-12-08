@@ -21,7 +21,6 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption;
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential;
-import com.google.android.libraries.identity.googleid.GoogleIdTokenParsingException;
 
 @CapacitorPlugin(name = "NativeGoogleAuth")
 public class NativeGoogleAuthPlugin extends Plugin {
@@ -71,7 +70,7 @@ public class NativeGoogleAuthPlugin extends Plugin {
                                     ret.put("displayName", googleCred.getDisplayName());
                                 }
                                 call.resolve(ret);
-                            } catch (GoogleIdTokenParsingException parseEx) {
+                            } catch (Exception parseEx) {
                                 call.reject("Invalid Google ID token response: " + parseEx.getMessage(), "PARSE_ERROR");
                             }
                         } else {
