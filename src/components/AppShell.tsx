@@ -15,7 +15,12 @@ import {
   Settings,
   X,
 } from 'lucide-react';
-import type { AppScreen, SafetyReport, UserAccount } from '../types/safety';
+import type {
+  AdminSection,
+  AppScreen,
+  SafetyReport,
+  UserAccount,
+} from '../types/safety';
 import { formatTimeShort } from '../utils/safetyLogic';
 import { NtpcLogoBadge, SafetyHardHatIcon } from './NtpcBrandMark';
 
@@ -24,6 +29,7 @@ interface AppShellProps {
   activeScreen: AppScreen;
   headerTitle?: string;
   onNavigate: (screen: AppScreen) => void;
+  onOpenAdminPanel?: (section?: AdminSection) => void;
   onLogout: () => void;
   pendingReportsCount: number;
   recentReports: SafetyReport[];
@@ -34,7 +40,6 @@ interface SidebarNavItem {
   id: AppScreen;
   label: string;
   icon: typeof Home;
-  adminOnly?: boolean;
 }
 
 const SIDEBAR_ITEMS: SidebarNavItem[] = [
@@ -44,7 +49,6 @@ const SIDEBAR_ITEMS: SidebarNavItem[] = [
   { id: 'dashboard', label: 'Reports & Analytics', icon: BarChart3 },
   { id: 'library', label: 'Safety Library', icon: BookOpen },
   { id: 'history', label: 'Attendance History', icon: Clock },
-  { id: 'admin', label: 'Admin Dashboard', icon: LayoutDashboard, adminOnly: true },
   { id: 'profile', label: 'Settings & Support', icon: Settings },
 ];
 
@@ -67,7 +71,6 @@ const DEFAULT_SCREEN_TITLES: Record<AppScreen, string> = {
   library: 'Safety Library',
   history: 'Attendance History',
   profile: 'Settings',
-  admin: 'Admin Dashboard',
 };
 
 export function AppShell({
@@ -75,6 +78,7 @@ export function AppShell({
   activeScreen,
   headerTitle,
   onNavigate,
+  onOpenAdminPanel,
   onLogout,
   pendingReportsCount,
   recentReports,
@@ -83,16 +87,13 @@ export function AppShell({
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
 
-  const visibleSidebarItems = SIDEBAR_ITEMS.filter(
-    (item) => !item.adminOnly || user.role === 'admin'
-  );
+  const visibleSidebarItems = SIDEBAR_ITEMS;
 
   const resolvedTitle = headerTitle || DEFAULT_SCREEN_TITLES[activeScreen];
   const isSubScreen =
     activeScreen === 'attendance' ||
     activeScreen === 'report' ||
-    activeScreen === 'history' ||
-    activeScreen === 'admin';
+    activeScreen === 'history';
 
   const handleDrawerNav = (screen: AppScreen) => {
     setDrawerOpen(false);
@@ -145,19 +146,30 @@ export function AppShell({
                     />
                     <span className="truncate">{item.label}</span>
                   </span>
-                  {item.id === 'admin' && pendingReportsCount > 0 && (
-                    <span
-                      className={`font-mono text-xs tabular-nums font-bold ${
-                        isActive ? 'text-[#0B4DA2]' : 'text-[#FFC107]'
-                      }`}
-                    >
-                      {pendingReportsCount}
-                    </span>
-                  )}
                 </button>
               );
             })}
           </nav>
+
+          {user.role === 'admin' && onOpenAdminPanel && (
+            <div className="pt-3 border-t border-white/15">
+              <button
+                type="button"
+                onClick={() => onOpenAdminPanel('overview')}
+                className="w-full min-h-[46px] px-3.5 py-2.5 rounded-xl bg-[#07254D] hover:bg-[#051C3B] border border-[#FFC107]/45 text-white flex items-center justify-between text-sm font-bold shadow-sm transition-colors"
+              >
+                <span className="flex items-center gap-2.5 min-w-0">
+                  <LayoutDashboard className="w-[18px] h-[18px] text-[#FFC107] shrink-0" aria-hidden="true" />
+                  <span className="truncate">Open Admin Panel</span>
+                </span>
+                {pendingReportsCount > 0 && (
+                  <span className="font-mono text-xs tabular-nums font-extrabold text-[#07254D] bg-[#FFC107] px-1.5 py-0.5 rounded-md">
+                    {pendingReportsCount}
+                  </span>
+                )}
+              </button>
+            </div>
+          )}
         </div>
 
         <div className="pt-4 border-t border-white/15 space-y-2.5">
@@ -366,14 +378,32 @@ export function AppShell({
                         <Icon className="w-4 h-4 text-[#0B4DA2]" aria-hidden="true" />
                         <span>{item.label}</span>
                       </span>
-                      {item.id === 'admin' && pendingReportsCount > 0 && (
-                        <span className="font-mono text-xs font-bold text-[#0B4DA2]">
+                    </button>
+                  );
+                })}
+
+                {user.role === 'admin' && onOpenAdminPanel && (
+                  <div className="pt-2 mt-2 border-t border-[#DDE5F0]">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDrawerOpen(false);
+                        onOpenAdminPanel('overview');
+                      }}
+                      className="w-full min-h-[46px] px-3.5 py-2.5 rounded-xl bg-[#07254D] hover:bg-[#051C3B] text-white flex items-center justify-between text-sm font-bold shadow-xs"
+                    >
+                      <span className="flex items-center gap-2.5">
+                        <LayoutDashboard className="w-4 h-4 text-[#FFC107]" aria-hidden="true" />
+                        <span>Open Admin Panel</span>
+                      </span>
+                      {pendingReportsCount > 0 && (
+                        <span className="font-mono text-xs font-extrabold text-[#07254D] bg-[#FFC107] px-1.5 py-0.5 rounded-md">
                           {pendingReportsCount}
                         </span>
                       )}
                     </button>
-                  );
-                })}
+                  </div>
+                )}
               </nav>
             </div>
 

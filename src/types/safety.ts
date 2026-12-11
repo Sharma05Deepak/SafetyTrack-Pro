@@ -1,5 +1,7 @@
 export type UserRole = 'steward' | 'admin';
 
+export type AppViewMode = 'field' | 'admin';
+
 export type AppScreen =
   | 'home'
   | 'attendance'
@@ -7,8 +9,16 @@ export type AppScreen =
   | 'dashboard'
   | 'library'
   | 'history'
-  | 'profile'
-  | 'admin';
+  | 'profile';
+
+export type AdminSection =
+  | 'overview'
+  | 'locations'
+  | 'training'
+  | 'members'
+  | 'attendance'
+  | 'reports'
+  | 'audit';
 
 export type ReportQuickPreset =
   | 'daily_check'
@@ -32,15 +42,90 @@ export const SAFETY_REPORT_CATEGORIES = [
 
 export type SafetyReportCategory = (typeof SAFETY_REPORT_CATEGORIES)[number];
 
-export interface ProjectSite {
+export const TRAINING_MODULE_CATEGORIES = [
+  'Safety Induction',
+  'Permit-to-Work & LOTO',
+  'Work at Height',
+  'Electrical Safety',
+  'Fire & Emergency',
+  'PPE & Ergonomics',
+  'Material Handling',
+  'Boiler & Turbine Safety',
+  'Other',
+] as const;
+
+export type TrainingModuleCategory = (typeof TRAINING_MODULE_CATEGORIES)[number];
+
+export const ALLOWED_TRAINING_MIME_TYPES = [
+  'application/pdf',
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'text/plain',
+  'text/csv',
+] as const;
+
+export interface ObservationLocation {
   id: string;
   code: string;
-  name: string;
   location: string;
-  defaultSiteArea: string;
+  subLocation: string;
+  unit: string;
+  stage: string;
   leadSupervisor: string;
   referenceLat: number;
   referenceLng: number;
+}
+
+export interface TrainingModule {
+  id: string;
+  title: string;
+  category: TrainingModuleCategory;
+  summary: string;
+  content: string;
+  targetLocation: string;
+  targetUnit: string;
+  targetStage: string;
+  durationMinutes: number;
+  resourceUrl?: string;
+  fileName?: string;
+  fileMimeType?: string;
+  fileDataUrl?: string;
+  uploadedByUid: string;
+  uploadedByName: string;
+  isActive: boolean;
+  createdAtIso: string;
+  updatedAtIso: string;
+}
+
+export interface TrainingModuleDraft {
+  title: string;
+  category: TrainingModuleCategory | '';
+  summary: string;
+  content: string;
+  targetLocation: string;
+  targetUnit: string;
+  targetStage: string;
+  durationMinutes: string;
+  resourceUrl: string;
+  fileName?: string;
+  fileMimeType?: string;
+  fileDataUrl?: string;
+}
+
+export interface MemberOnboardingDraft {
+  fullName: string;
+  employeeId: string;
+  jobTitle: string;
+  department: string;
+  shiftWindow: string;
+  certificationCode: string;
+  phone: string;
+  assignedLocationId: string;
+  assignedLocation: string;
+  assignedSubLocation: string;
+  assignedUnit: string;
+  assignedStage: string;
 }
 
 export interface UserAccount {
@@ -50,13 +135,19 @@ export interface UserAccount {
   fullName: string;
   role: UserRole;
   jobTitle: string;
-  assignedProjectId: string;
+  department: string;
+  assignedLocationId: string;
+  assignedLocation: string;
+  assignedSubLocation: string;
+  assignedUnit: string;
+  assignedStage: string;
   assignedSiteArea: string;
   shiftWindow: string;
   certificationCode: string;
   email: string;
   phone: string;
   avatarUrl: string;
+  profileCompleted: boolean;
 }
 
 export interface GpsFix {
@@ -80,8 +171,11 @@ export interface AttendanceRecord {
   uid?: string;
   employeeId: string;
   employeeName: string;
-  projectId: string;
-  projectName: string;
+  locationId: string;
+  locationName: string;
+  subLocation: string;
+  unit: string;
+  stage: string;
   dateKey: string; // YYYY-MM-DD
   checkIn?: AttendancePunch;
   checkOut?: AttendancePunch;
@@ -96,8 +190,11 @@ export interface SafetyReport {
   employeeId: string;
   employeeName: string;
   category: SafetyReportCategory;
-  projectId: string;
-  projectName: string;
+  locationId: string;
+  locationName: string;
+  subLocation: string;
+  unit: string;
+  stage: string;
   siteArea: string;
   description: string;
   correctiveAction: string;
@@ -123,8 +220,11 @@ export interface AuditLogEntry {
 
 export interface SafetyReportDraft {
   category: SafetyReportCategory | '';
-  projectId: string;
-  siteArea: string;
+  locationId: string;
+  locationName: string;
+  subLocation: string;
+  unit: string;
+  stage: string;
   description: string;
   correctiveAction: string;
   photoUrl?: string;
@@ -132,7 +232,8 @@ export interface SafetyReportDraft {
 
 export interface AdminMetrics {
   totalEmployees: number;
-  totalProjects: number;
+  totalLocations: number;
+  totalTrainingModules: number;
   presentEmployees: number;
   absentEmployees: number;
   currentlyOnDuty: number;

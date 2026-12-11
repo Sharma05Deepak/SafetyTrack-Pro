@@ -9,29 +9,37 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import type {
+  AdminSection,
   AppScreen,
   AttendanceRecord,
-  ProjectSite,
+  ObservationLocation,
   SafetyReport,
   UserAccount,
 } from '../types/safety';
-import { formatDateReadable, formatTimeShort } from '../utils/safetyLogic';
+import {
+  formatDateReadable,
+  formatLocationHierarchy,
+  formatTimeShort,
+} from '../utils/safetyLogic';
 
 interface ReportsAnalyticsScreenProps {
   user: UserAccount;
-  projects: ProjectSite[];
+  locations: ObservationLocation[];
   reports: SafetyReport[];
   attendanceRecords: AttendanceRecord[];
   onNavigate: (screen: AppScreen) => void;
+  onOpenAdminPanel: (section?: AdminSection) => void;
 }
 
 type AnalyticsTab = 'overview' | 'department' | 'trend';
 
 export function ReportsAnalyticsScreen({
   user,
+  locations,
   reports,
   attendanceRecords,
   onNavigate,
+  onOpenAdminPanel,
 }: ReportsAnalyticsScreenProps) {
   const [activeTab, setActiveTab] = useState<AnalyticsTab>('overview');
 
@@ -64,17 +72,27 @@ export function ReportsAnalyticsScreen({
     ];
 
     const departmentGroups = new Map<string, { total: number; approved: number }>();
-    const defaultZones = [
-      'Operation & Boiler',
-      'Material Handling',
-      'Coal Handling Plant',
-      'Turbine & Electrical',
-      'HSE & Maintenance',
-    ];
-    defaultZones.forEach((zone) => departmentGroups.set(zone, { total: 0, approved: 0 }));
+    if (locations.length > 0) {
+      locations.forEach((loc) => {
+        const label = `${loc.location} · ${loc.unit}`;
+        if (!departmentGroups.has(label)) {
+          departmentGroups.set(label, { total: 0, approved: 0 });
+        }
+      });
+    } else {
+      [
+        'Boiler Area · Unit 6',
+        'Turbine Hall · Unit 7',
+        'Coal Handling Plant · Stage II',
+        'Switchyard · Stage I',
+      ].forEach((zone) => departmentGroups.set(zone, { total: 0, approved: 0 }));
+    }
 
     reports.forEach((rep) => {
-      const key = rep.siteArea || 'Plant General';
+      const key =
+        rep.locationName && rep.unit
+          ? `${rep.locationName} · ${rep.unit}`
+          : rep.siteArea || 'Plant General';
       const existing = departmentGroups.get(key) ?? { total: 0, approved: 0 };
       existing.total += 1;
       if (rep.status === 'approved') existing.approved += 1;
@@ -101,7 +119,7 @@ export function ReportsAnalyticsScreen({
       monthlySeries,
       departments,
     };
-  }, [reports]);
+  }, [reports, locations]);
 
   // SVG Chart Geometry (ViewBox 320 x 150) matching Mockup Screen 6
   const chartPoints = stats.monthlySeries.map((item, idx) => {
@@ -388,19 +406,19 @@ export function ReportsAnalyticsScreen({
         {user.role === 'admin' && (
           <button
             type="button"
-            onClick={() => onNavigate('admin')}
+            onClick={() => onOpenAdminPanel('reports')}
             className="rounded-2xl bg-white border border-[#C9DFFE] hover:bg-[#EBF3FF] px-4 py-3.5 flex items-center justify-between gap-3 shadow-2xs text-left transition-colors"
           >
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-[#0B4DA2] flex items-center justify-center shrink-0">
+              <div className="w-10 h-10 rounded-xl bg-[#07254D] flex items-center justify-center shrink-0">
                 <LayoutDashboard className="w-5 h-5 text-[#FFC107]" aria-hidden="true" />
               </div>
               <div>
                 <p className="font-display text-sm font-bold text-[#0B3C7D]">
-                  Admin Oversight &amp; Exports
+                  Open Separate Admin Panel
                 </p>
                 <p className="text-xs text-[#526071]">
-                  Approve reports, manage sites &amp; CSV exports
+                  Approve reports, manage Locations, Training &amp; CSV exports
                 </p>
               </div>
             </div>
@@ -455,8 +473,8 @@ export function ReportsAnalyticsScreen({
                   {rep.description}
                 </p>
                 <p className="text-xs text-[#526071] tabular-nums">
-                  {rep.siteArea} · {rep.employeeName} · {formatDateReadable(rep.dateKey)}{' '}
-                  {formatTimeShort(rep.submittedAtIso)}
+                  {formatLocationHierarchy(rep)} · {rep.employeeName} ·{' '}
+                  {formatDateReadable(rep.dateKey)} {formatTimeShort(rep.submittedAtIso)}
                 </p>
               </div>
             ))}

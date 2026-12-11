@@ -10,11 +10,18 @@ import {
   LayoutDashboard,
   Lock,
   LogOut,
+  MapPin,
   User,
   X,
 } from 'lucide-react';
-import type { AppScreen, AuditLogEntry, ProjectSite, UserAccount } from '../types/safety';
+import type {
+  AdminSection,
+  AuditLogEntry,
+  ObservationLocation,
+  UserAccount,
+} from '../types/safety';
 import {
+  formatLocationHierarchy,
   formatTimeShort,
   validateProfileUpdateDraft,
   type ProfileUpdateDraft,
@@ -22,23 +29,31 @@ import {
 
 interface ProfileScreenProps {
   user: UserAccount;
-  assignedProject: ProjectSite;
+  locations: ObservationLocation[];
   auditEntries: AuditLogEntry[];
   onUpdateProfile: (
     draft: ProfileUpdateDraft
   ) => Promise<{ ok: boolean; error?: string }>;
-  onNavigate: (screen: AppScreen) => void;
+  onOpenAdminPanel: (section?: AdminSection) => void;
   onLogout: () => void;
 }
 
 type SettingsModal = null | 'account' | 'about' | 'support';
 
+const SHIFT_OPTIONS = [
+  '06:00 – 14:00 (Shift A / Morning)',
+  '14:00 – 22:00 (Shift B / Afternoon)',
+  '22:00 – 06:00 (Shift C / Night)',
+  '08:30 – 17:30 (General Shift)',
+  '06:30 – 18:30 (Day Shift)',
+];
+
 export function ProfileScreen({
   user,
-  assignedProject,
+  locations,
   auditEntries,
   onUpdateProfile,
-  onNavigate,
+  onOpenAdminPanel,
   onLogout,
 }: ProfileScreenProps) {
   const [notificationsEnabled, setNotificationsEnabled] = useState<boolean>(() => {
@@ -62,8 +77,15 @@ export function ProfileScreen({
   const [draft, setDraft] = useState<ProfileUpdateDraft>({
     fullName: user.fullName,
     jobTitle: user.jobTitle,
+    department: user.department,
+    shiftWindow: user.shiftWindow,
     certificationCode: user.certificationCode,
     phone: user.phone,
+    assignedLocationId: user.assignedLocationId,
+    assignedLocation: user.assignedLocation,
+    assignedSubLocation: user.assignedSubLocation,
+    assignedUnit: user.assignedUnit,
+    assignedStage: user.assignedStage,
   });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -72,6 +94,13 @@ export function ProfileScreen({
   const userAudits = auditEntries
     .filter((entry) => entry.actorEmployeeId === user.employeeId)
     .slice(0, 5);
+
+  const allottedLocationDisplay = formatLocationHierarchy({
+    locationName: user.assignedLocation,
+    subLocation: user.assignedSubLocation,
+    unit: user.assignedUnit,
+    stage: user.assignedStage,
+  });
 
   const toggleNotifications = () => {
     const next = !notificationsEnabled;
@@ -96,11 +125,46 @@ export function ProfileScreen({
     setDraft({
       fullName: user.fullName,
       jobTitle: user.jobTitle,
+      department: user.department || 'Safety & Operations',
+      shiftWindow: user.shiftWindow || SHIFT_OPTIONS[0],
       certificationCode: user.certificationCode,
       phone: user.phone,
+      assignedLocationId: user.assignedLocationId || 'custom',
+      assignedLocation:
+        user.assignedLocation && user.assignedLocation !== 'Unassigned'
+          ? user.assignedLocation
+          : locations[0]?.location ?? '',
+      assignedSubLocation:
+        user.assignedSubLocation && user.assignedSubLocation !== 'Unassigned'
+          ? user.assignedSubLocation
+          : locations[0]?.subLocation ?? '',
+      assignedUnit:
+        user.assignedUnit && user.assignedUnit !== 'Unassigned'
+          ? user.assignedUnit
+          : locations[0]?.unit ?? '',
+      assignedStage:
+        user.assignedStage && user.assignedStage !== 'Unassigned'
+          ? user.assignedStage
+          : locations[0]?.stage ?? '',
     });
     setError(null);
     setActiveModal('account');
+  };
+
+  const handleSelectPresetLocation = (locId: string) => {
+    const found = locations.find((l) => l.id === locId);
+    if (!found) {
+      setDraft((d) => ({ ...d, assignedLocationId: locId }));
+      return;
+    }
+    setDraft((d) => ({
+      ...d,
+      assignedLocationId: found.id,
+      assignedLocation: found.location,
+      assignedSubLocation: found.subLocation,
+      assignedUnit: found.unit,
+      assignedStage: found.stage,
+    }));
   };
 
   const handleSaveProfile = async (e: FormEvent) => {
@@ -121,7 +185,9 @@ export function ProfileScreen({
     }
 
     setActiveModal(null);
-    setSavedNotice('Account profile and contact details updated in Cloud Firestore.');
+    setSavedNotice(
+      'Job details and allotted observation location updated in Cloud Firestore.'
+    );
   };
 
   return (
@@ -136,9 +202,9 @@ export function ProfileScreen({
         </div>
       )}
 
-      {/* Main White Settings Card matching Mockup Screen 8 */}
+      {/* Main White Settings Card */}
       <section className="rounded-3xl bg-white border border-[#DDE5F0] shadow-xs overflow-hidden">
-        {/* User Profile Header matching Mockup Screen 8 */}
+        {/* User Profile Header */}
         <div className="px-5 py-5 flex items-center gap-4 border-b border-[#EEF2F8]">
           <div className="w-16 h-16 rounded-full bg-[#DCEBFF] flex items-center justify-center overflow-hidden shrink-0 border-2 border-[#C9DFFE]">
             {user.avatarUrl && user.avatarUrl.startsWith('http') ? (
@@ -160,12 +226,16 @@ export function ProfileScreen({
               Employee ID: {user.employeeId}
             </p>
             <p className="text-xs sm:text-sm font-medium text-[#526071] truncate">
-              Department: {user.assignedSiteArea || user.jobTitle || 'Operation'}
+              {user.jobTitle} · {user.department || 'Safety & Operations'}
+            </p>
+            <p className="text-xs font-semibold text-[#0B4DA2] inline-flex items-center gap-1 pt-0.5">
+              <MapPin className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span className="truncate">{allottedLocationDisplay}</span>
             </p>
           </div>
         </div>
 
-        {/* Settings List Rows matching Mockup Screen 8 */}
+        {/* Settings List Rows */}
         <div className="divide-y divide-[#EEF2F8]">
           {/* Notifications Row with Blue Toggle Switch */}
           <div className="px-5 py-4 flex items-center justify-between gap-4">
@@ -215,7 +285,7 @@ export function ProfileScreen({
             </select>
           </div>
 
-          {/* Change Password / Profile Details Row */}
+          {/* Job Details & Allotted Observation Location Row */}
           <button
             type="button"
             onClick={openAccountModal}
@@ -223,11 +293,16 @@ export function ProfileScreen({
           >
             <div className="flex items-center gap-3.5">
               <Lock className="w-5 h-5 text-[#153B6E]" aria-hidden="true" />
-              <span className="font-display text-sm sm:text-base font-bold text-[#182230]">
-                Change Password &amp; Profile
-              </span>
+              <div>
+                <span className="font-display text-sm sm:text-base font-bold text-[#182230] block">
+                  Job Details &amp; Allotted Location
+                </span>
+                <span className="text-xs text-[#526071]">
+                  Update designation, department, shift &amp; observation zone
+                </span>
+              </div>
             </div>
-            <ChevronRight className="w-5 h-5 text-[#334155]" aria-hidden="true" />
+            <ChevronRight className="w-5 h-5 text-[#334155] shrink-0" aria-hidden="true" />
           </button>
 
           {/* About NTPC SafetyTrack Row */}
@@ -260,24 +335,24 @@ export function ProfileScreen({
             <ChevronRight className="w-5 h-5 text-[#334155]" aria-hidden="true" />
           </button>
 
-          {/* Admin Dashboard Row (HSE Admin Users Only) */}
+          {/* Separate Admin Panel Row (HSE Admin Users Only) */}
           {user.role === 'admin' && (
             <button
               type="button"
-              onClick={() => onNavigate('admin')}
+              onClick={() => onOpenAdminPanel('overview')}
               className="w-full px-5 py-4 hover:bg-[#EBF3FF] transition-colors flex items-center justify-between gap-4 text-left"
             >
               <div className="flex items-center gap-3.5">
                 <LayoutDashboard className="w-5 h-5 text-[#0B4DA2]" aria-hidden="true" />
                 <span className="font-display text-sm sm:text-base font-bold text-[#0B4DA2]">
-                  Admin Dashboard
+                  Open HSE Admin Panel
                 </span>
               </div>
               <ChevronRight className="w-5 h-5 text-[#0B4DA2]" aria-hidden="true" />
             </button>
           )}
 
-          {/* Logout Row matching Mockup Screen 8 (Bold Red) */}
+          {/* Logout Row (Bold Red) */}
           <button
             type="button"
             onClick={onLogout}
@@ -294,7 +369,7 @@ export function ProfileScreen({
         </div>
       </section>
 
-      {/* Edit Profile & Security Modal */}
+      {/* Edit Profile & Allotted Location Modal */}
       {activeModal === 'account' && (
         <div
           role="dialog"
@@ -302,10 +377,10 @@ export function ProfileScreen({
           aria-labelledby="account-modal-title"
           className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
         >
-          <div className="bg-white w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl border border-[#DDE5F0] overflow-hidden shadow-2xl">
-            <div className="bg-[#0B4DA2] text-white px-5 py-4 flex items-center justify-between">
+          <div className="bg-white w-full sm:max-w-lg rounded-t-3xl sm:rounded-3xl border border-[#DDE5F0] max-h-[90vh] flex flex-col overflow-hidden shadow-2xl">
+            <div className="bg-[#0B4DA2] text-white px-5 py-4 flex items-center justify-between shrink-0">
               <h3 id="account-modal-title" className="font-display text-base font-bold">
-                Account Security &amp; Profile
+                Job Details &amp; Allotted Location
               </h3>
               <button
                 type="button"
@@ -317,65 +392,193 @@ export function ProfileScreen({
               </button>
             </div>
 
-            <form onSubmit={handleSaveProfile} className="p-5 space-y-4" noValidate>
+            <form onSubmit={handleSaveProfile} className="p-5 overflow-y-auto space-y-3.5" noValidate>
               <p className="text-xs text-[#526071] bg-[#EBF3FF] border border-[#C9DFFE] rounded-xl p-3">
-                Sign-in is protected by Google OAuth ({user.email}). To change your Google
-                password, visit Google Account Security. Update your NTPC Barauni profile
-                details below.
+                Signed in via Google ({user.email}). Update your NTPC Barauni job profile
+                and allotted observation location below.
               </p>
 
-              <div className="space-y-1">
-                <label htmlFor="prof-name" className="block text-xs font-bold text-[#182230]">
-                  Full Name
-                </label>
-                <input
-                  id="prof-name"
-                  type="text"
-                  value={draft.fullName}
-                  onChange={(e) => setDraft((d) => ({ ...d, fullName: e.target.value }))}
-                  className="w-full min-h-[44px] px-3.5 rounded-xl bg-white border border-[#CBD5E1] text-sm focus:border-[#0B4DA2] focus:outline-none"
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label htmlFor="prof-name" className="block text-xs font-bold text-[#182230]">
+                    Full Name
+                  </label>
+                  <input
+                    id="prof-name"
+                    type="text"
+                    value={draft.fullName}
+                    onChange={(e) => setDraft((d) => ({ ...d, fullName: e.target.value }))}
+                    className="w-full min-h-[42px] px-3 rounded-xl bg-white border border-[#CBD5E1] text-sm focus:border-[#0B4DA2] focus:outline-none"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label htmlFor="prof-title" className="block text-xs font-bold text-[#182230]">
+                    Job Title / Designation
+                  </label>
+                  <input
+                    id="prof-title"
+                    type="text"
+                    value={draft.jobTitle}
+                    onChange={(e) => setDraft((d) => ({ ...d, jobTitle: e.target.value }))}
+                    className="w-full min-h-[42px] px-3 rounded-xl bg-white border border-[#CBD5E1] text-sm focus:border-[#0B4DA2] focus:outline-none"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label htmlFor="prof-dept" className="block text-xs font-bold text-[#182230]">
+                    Department
+                  </label>
+                  <input
+                    id="prof-dept"
+                    type="text"
+                    value={draft.department}
+                    onChange={(e) => setDraft((d) => ({ ...d, department: e.target.value }))}
+                    className="w-full min-h-[42px] px-3 rounded-xl bg-white border border-[#CBD5E1] text-sm focus:border-[#0B4DA2] focus:outline-none"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label htmlFor="prof-shift" className="block text-xs font-bold text-[#182230]">
+                    Shift Schedule
+                  </label>
+                  <select
+                    id="prof-shift"
+                    value={
+                      SHIFT_OPTIONS.includes(draft.shiftWindow)
+                        ? draft.shiftWindow
+                        : SHIFT_OPTIONS[0]
+                    }
+                    onChange={(e) => setDraft((d) => ({ ...d, shiftWindow: e.target.value }))}
+                    className="w-full min-h-[42px] px-3 rounded-xl bg-white border border-[#CBD5E1] text-sm focus:border-[#0B4DA2] focus:outline-none"
+                  >
+                    {SHIFT_OPTIONS.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="space-y-1">
+                  <label htmlFor="prof-cert" className="block text-xs font-bold text-[#182230]">
+                    Safety Certifications
+                  </label>
+                  <input
+                    id="prof-cert"
+                    type="text"
+                    value={draft.certificationCode}
+                    onChange={(e) =>
+                      setDraft((d) => ({ ...d, certificationCode: e.target.value }))
+                    }
+                    className="w-full min-h-[42px] px-3 rounded-xl bg-white border border-[#CBD5E1] text-sm focus:border-[#0B4DA2] focus:outline-none"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label htmlFor="prof-phone" className="block text-xs font-bold text-[#182230]">
+                    Private Phone Contact
+                  </label>
+                  <input
+                    id="prof-phone"
+                    type="tel"
+                    value={draft.phone}
+                    onChange={(e) => setDraft((d) => ({ ...d, phone: e.target.value }))}
+                    className="w-full min-h-[42px] px-3 rounded-xl bg-white border border-[#CBD5E1] font-mono text-sm focus:border-[#0B4DA2] focus:outline-none"
+                  />
+                </div>
               </div>
 
-              <div className="space-y-1">
-                <label htmlFor="prof-title" className="block text-xs font-bold text-[#182230]">
-                  Designation / Department
-                </label>
-                <input
-                  id="prof-title"
-                  type="text"
-                  value={draft.jobTitle}
-                  onChange={(e) => setDraft((d) => ({ ...d, jobTitle: e.target.value }))}
-                  className="w-full min-h-[44px] px-3.5 rounded-xl bg-white border border-[#CBD5E1] text-sm focus:border-[#0B4DA2] focus:outline-none"
-                />
-              </div>
+              <div className="rounded-2xl bg-[#F4F7FB] border border-[#DDE5F0] p-3.5 space-y-3">
+                <p className="text-xs font-extrabold text-[#0B3C7D]">
+                  Allotted Observation Location
+                </p>
 
-              <div className="space-y-1">
-                <label htmlFor="prof-cert" className="block text-xs font-bold text-[#182230]">
-                  Safety Certifications
-                </label>
-                <input
-                  id="prof-cert"
-                  type="text"
-                  value={draft.certificationCode}
-                  onChange={(e) =>
-                    setDraft((d) => ({ ...d, certificationCode: e.target.value }))
-                  }
-                  className="w-full min-h-[44px] px-3.5 rounded-xl bg-white border border-[#CBD5E1] text-sm focus:border-[#0B4DA2] focus:outline-none"
-                />
-              </div>
+                {locations.length > 0 && (
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="prof-loc-preset"
+                      className="block text-xs font-bold text-[#182230]"
+                    >
+                      Choose Plant Location Preset
+                    </label>
+                    <select
+                      id="prof-loc-preset"
+                      value={draft.assignedLocationId}
+                      onChange={(e) => handleSelectPresetLocation(e.target.value)}
+                      className="w-full min-h-[40px] px-3 rounded-xl bg-white border border-[#CBD5E1] text-xs font-semibold text-[#182230]"
+                    >
+                      <option value="custom">Custom / Manual Entry</option>
+                      {locations.map((loc) => (
+                        <option key={loc.id} value={loc.id}>
+                          {loc.location} · {loc.subLocation} ({loc.unit} / {loc.stage})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
 
-              <div className="space-y-1">
-                <label htmlFor="prof-phone" className="block text-xs font-bold text-[#182230]">
-                  Private Phone Contact
-                </label>
-                <input
-                  id="prof-phone"
-                  type="tel"
-                  value={draft.phone}
-                  onChange={(e) => setDraft((d) => ({ ...d, phone: e.target.value }))}
-                  className="w-full min-h-[44px] px-3.5 rounded-xl bg-white border border-[#CBD5E1] font-mono text-sm focus:border-[#0B4DA2] focus:outline-none"
-                />
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div className="space-y-1">
+                    <label htmlFor="prof-loc" className="block text-xs font-bold text-[#182230]">
+                      Location
+                    </label>
+                    <input
+                      id="prof-loc"
+                      type="text"
+                      value={draft.assignedLocation}
+                      onChange={(e) =>
+                        setDraft((d) => ({ ...d, assignedLocation: e.target.value }))
+                      }
+                      className="w-full min-h-[40px] px-3 rounded-xl bg-white border border-[#CBD5E1] text-sm"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="prof-subloc"
+                      className="block text-xs font-bold text-[#182230]"
+                    >
+                      Sub location
+                    </label>
+                    <input
+                      id="prof-subloc"
+                      type="text"
+                      value={draft.assignedSubLocation}
+                      onChange={(e) =>
+                        setDraft((d) => ({ ...d, assignedSubLocation: e.target.value }))
+                      }
+                      className="w-full min-h-[40px] px-3 rounded-xl bg-white border border-[#CBD5E1] text-sm"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label htmlFor="prof-unit" className="block text-xs font-bold text-[#182230]">
+                      Unit
+                    </label>
+                    <input
+                      id="prof-unit"
+                      type="text"
+                      value={draft.assignedUnit}
+                      onChange={(e) =>
+                        setDraft((d) => ({ ...d, assignedUnit: e.target.value }))
+                      }
+                      className="w-full min-h-[40px] px-3 rounded-xl bg-white border border-[#CBD5E1] text-sm"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label htmlFor="prof-stage" className="block text-xs font-bold text-[#182230]">
+                      Stage
+                    </label>
+                    <input
+                      id="prof-stage"
+                      type="text"
+                      value={draft.assignedStage}
+                      onChange={(e) =>
+                        setDraft((d) => ({ ...d, assignedStage: e.target.value }))
+                      }
+                      className="w-full min-h-[40px] px-3 rounded-xl bg-white border border-[#CBD5E1] text-sm"
+                    />
+                  </div>
+                </div>
               </div>
 
               {error && (
@@ -437,19 +640,25 @@ export function ProfileScreen({
                   NTPC Barauni SafetyTrack
                 </p>
                 <p className="text-xs font-bold text-[#0FA339] mt-0.5">
-                  Track • Prevent • Stay Safe · Version 1.0
+                  Track • Prevent • Stay Safe · Version 1.1
                 </p>
               </div>
               <p className="text-xs leading-relaxed">
                 Built for NTPC Barauni Thermal Power Station personnel and HSE stewards to
                 verify shift check-in/out with live camera &amp; foreground-only GPS, log
-                near misses and daily safety checks, review compliance analytics, and access
-                emergency SOPs.
+                near misses and daily safety checks by Location / Sub location / Unit / Stage,
+                and access uploaded Safety Training Modules.
               </p>
               <dl className="rounded-2xl bg-[#F4F7FB] border border-[#DDE5F0] p-3.5 text-xs space-y-2">
                 <div className="flex justify-between gap-2">
-                  <dt className="text-[#526071]">Assigned Project</dt>
-                  <dd className="font-bold text-[#182230] text-right">{assignedProject.name}</dd>
+                  <dt className="text-[#526071]">Allotted Location</dt>
+                  <dd className="font-bold text-[#182230] text-right">
+                    {allottedLocationDisplay}
+                  </dd>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <dt className="text-[#526071]">Department</dt>
+                  <dd className="font-bold text-[#182230] text-right">{user.department}</dd>
                 </div>
                 <div className="flex justify-between gap-2">
                   <dt className="text-[#526071]">Shift Schedule</dt>
@@ -484,13 +693,35 @@ export function ProfileScreen({
               </button>
             </div>
             <div className="p-5 overflow-y-auto space-y-4 text-xs text-[#334155]">
-              <div className="rounded-2xl bg-[#EBF3FF] border border-[#C9DFFE] p-4 space-y-1.5">
+              <div className="rounded-2xl bg-[#EBF3FF] border border-[#C9DFFE] p-4 space-y-2">
                 <p className="font-display text-sm font-extrabold text-[#0B3C7D]">
                   NTPC Barauni HSE Control Desk
                 </p>
-                <p>Emergency Fire &amp; Rescue: Ext. 101 / 2222</p>
-                <p>Plant Safety Control Room: Ext. 2400</p>
-                <p>Occupational Health Centre: Ext. 102 / 2333</p>
+                <p>
+                  <strong>CISF Fire Station:</strong> Intercom{' '}
+                  <span className="font-mono font-bold">6101</span> · Mobile{' '}
+                  <a href="tel:7783035736" className="font-mono font-bold text-[#0B4DA2] underline">
+                    7783035736
+                  </a>
+                </p>
+                <p>
+                  <strong>Ambulance:</strong> Intercom{' '}
+                  <span className="font-mono font-bold">6102</span> · Mobile{' '}
+                  <a href="tel:9661466825" className="font-mono font-bold text-[#0B4DA2] underline">
+                    9661466825
+                  </a>
+                </p>
+                <p>
+                  <strong>Main Control Room:</strong> Intercom{' '}
+                  <span className="font-mono font-bold">6099</span> · Mobile{' '}
+                  <a href="tel:9262799392" className="font-mono font-bold text-[#0B4DA2] underline">
+                    9262799392
+                  </a>
+                </p>
+                <p>
+                  <strong>Safety Control Room:</strong> Intercom{' '}
+                  <span className="font-mono font-bold">6103</span>
+                </p>
               </div>
 
               <div className="space-y-1.5">

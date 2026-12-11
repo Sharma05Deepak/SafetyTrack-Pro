@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import {
   SAFETY_REPORT_CATEGORIES,
-  type ProjectSite,
+  type ObservationLocation,
   type ReportQuickPreset,
   type SafetyReport,
   type SafetyReportCategory,
@@ -24,6 +24,7 @@ import {
 } from '../types/safety';
 import {
   formatDateReadable,
+  formatLocationHierarchy,
   formatTimeShort,
   validateSafetyReportDraft,
 } from '../utils/safetyLogic';
@@ -31,13 +32,13 @@ import { SafeImage } from './SafeImage';
 
 interface DailySafetyReportScreenProps {
   user: UserAccount;
-  projects: ProjectSite[];
+  locations: ObservationLocation[];
   reports: SafetyReport[];
   preset?: ReportQuickPreset;
   onSubmitReport: (
     draft: SafetyReportDraft
   ) => Promise<{ ok: boolean; error?: string }>;
-  onNavigateAdmin: () => void;
+  onOpenAdminPanel: () => void;
 }
 
 interface PresetConfig {
@@ -171,26 +172,41 @@ function formatShortDisplayDate(isoDate: string): string {
 
 export function DailySafetyReportScreen({
   user,
-  projects,
+  locations,
   reports,
   preset = 'near_miss',
   onSubmitReport,
-  onNavigateAdmin,
+  onOpenAdminPanel,
 }: DailySafetyReportScreenProps) {
   const config = PRESET_CONFIG[preset];
   const BannerIcon = config.icon;
 
-  const defaultProject =
-    projects.find((p) => p.id === user.assignedProjectId) ?? projects[0];
+  const defaultLocation =
+    locations.find((loc) => loc.id === user.assignedLocationId) ?? locations[0];
   const initialDateTime = getTodayInputs();
 
   const [category, setCategory] = useState<SafetyReportCategory>(config.category);
   const [eventDetail, setEventDetail] = useState<string>(config.events[0]);
-  const [projectId, setProjectId] = useState<string>(defaultProject?.id ?? '');
-  const [siteArea, setSiteArea] = useState<string>(
-    defaultProject?.defaultSiteArea && defaultProject.defaultSiteArea !== 'Unassigned'
-      ? defaultProject.defaultSiteArea
-      : NTPC_PLANT_LOCATIONS[0]
+  const [locationId, setLocationId] = useState<string>(defaultLocation?.id ?? '');
+  const [locationName, setLocationName] = useState<string>(
+    defaultLocation?.location ??
+      (user.assignedLocation && user.assignedLocation !== 'Unassigned'
+        ? user.assignedLocation
+        : '')
+  );
+  const [subLocation, setSubLocation] = useState<string>(
+    defaultLocation?.subLocation ??
+      (user.assignedSubLocation && user.assignedSubLocation !== 'Unassigned'
+        ? user.assignedSubLocation
+        : '')
+  );
+  const [unit, setUnit] = useState<string>(
+    defaultLocation?.unit ??
+      (user.assignedUnit && user.assignedUnit !== 'Unassigned' ? user.assignedUnit : '')
+  );
+  const [stage, setStage] = useState<string>(
+    defaultLocation?.stage ??
+      (user.assignedStage && user.assignedStage !== 'Unassigned' ? user.assignedStage : '')
   );
   const [eventDate, setEventDate] = useState<string>(initialDateTime.dateValue);
   const [eventTime, setEventTime] = useState<string>(initialDateTime.timeValue);
@@ -215,26 +231,33 @@ export function DailySafetyReportScreen({
   }, [preset]);
 
   useEffect(() => {
-    if (projects.length === 0) {
-      setProjectId('');
+    if (locations.length === 0) {
+      setLocationId('');
       return;
     }
-    if (!projects.some((p) => p.id === projectId)) {
-      const next = projects.find((p) => p.id === user.assignedProjectId) ?? projects[0];
+    if (!locations.some((loc) => loc.id === locationId)) {
+      const next =
+        locations.find((loc) => loc.id === user.assignedLocationId) ?? locations[0];
       if (next) {
-        setProjectId(next.id);
+        setLocationId(next.id);
+        setLocationName(next.location);
+        setSubLocation(next.subLocation);
+        setUnit(next.unit);
+        setStage(next.stage);
       }
     }
-  }, [projects, projectId, user.assignedProjectId]);
+  }, [locations, locationId, user.assignedLocationId]);
 
-  const locationOptions = Array.from(
-    new Set([
-      ...NTPC_PLANT_LOCATIONS,
-      ...projects
-        .map((p) => p.defaultSiteArea)
-        .filter((area) => area && area !== 'Unassigned'),
-    ])
-  );
+  const handleSelectConfiguredLocation = (nextId: string) => {
+    setLocationId(nextId);
+    const chosen = locations.find((loc) => loc.id === nextId);
+    if (chosen) {
+      setLocationName(chosen.location);
+      setSubLocation(chosen.subLocation);
+      setUnit(chosen.unit);
+      setStage(chosen.stage);
+    }
+  };
 
   const handlePhotoUpload = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -253,8 +276,8 @@ export function DailySafetyReportScreen({
     setError(null);
     setSuccessMsg(null);
 
-    if (projects.length === 0) {
-      setError('Create at least one industrial project before submitting safety reports.');
+    if (locations.length === 0) {
+      setError('Add at least one observation location in Admin Panel before submitting safety reports.');
       return;
     }
 
@@ -274,8 +297,11 @@ export function DailySafetyReportScreen({
 
     const draft: SafetyReportDraft = {
       category,
-      projectId,
-      siteArea,
+      locationId,
+      locationName: locationName.trim(),
+      subLocation: subLocation.trim(),
+      unit: unit.trim(),
+      stage: stage.trim(),
       description: composedDescription,
       correctiveAction: correctiveAction.trim(),
       photoUrl,
@@ -323,22 +349,22 @@ export function DailySafetyReportScreen({
           </p>
         </div>
 
-        {projects.length === 0 ? (
+        {locations.length === 0 ? (
           <div className="rounded-2xl bg-[#F4F7FB] border border-[#DDE5F0] p-6 text-center space-y-3">
             <Building2 className="w-8 h-8 text-[#0B4DA2] mx-auto" aria-hidden="true" />
-            <p className="text-sm font-bold text-[#182230]">No Active Project Sites Yet</p>
+            <p className="text-sm font-bold text-[#182230]">No Observation Locations Configured Yet</p>
             <p className="text-xs text-[#526071]">
               {user.role === 'admin'
-                ? 'Add a project site in Admin Dashboard before submitting safety reports.'
-                : 'Wait for your HSE Administrator to configure an active project site.'}
+                ? 'Add plant Location, Sub location, Unit, and Stage entries in the Admin Panel before submitting safety reports.'
+                : 'Wait for your HSE Administrator to configure active observation locations.'}
             </p>
             {user.role === 'admin' && (
               <button
                 type="button"
-                onClick={onNavigateAdmin}
+                onClick={onOpenAdminPanel}
                 className="inline-flex items-center justify-center min-h-[44px] px-5 py-2 rounded-xl bg-[#0B4DA2] hover:bg-[#083A7E] text-white text-sm font-bold"
               >
-                Create Project in Admin Dashboard
+                Add Location in Admin Panel
               </button>
             )}
           </div>
@@ -375,7 +401,7 @@ export function DailySafetyReportScreen({
               </select>
             </div>
 
-            {/* Optional Full 10-Category Selector + Multi-Project Switcher */}
+            {/* Optional Full 10-Category Selector */}
             {showAdvancedCategory && (
               <div className="rounded-2xl bg-[#F4F7FB] border border-[#DDE5F0] p-3.5 space-y-3">
                 <div className="space-y-1">
@@ -398,52 +424,98 @@ export function DailySafetyReportScreen({
                     ))}
                   </select>
                 </div>
-
-                {projects.length > 1 && (
-                  <div className="space-y-1">
-                    <label
-                      htmlFor="report-project-select"
-                      className="block text-xs font-bold text-[#0B3C7D]"
-                    >
-                      Project Site
-                    </label>
-                    <select
-                      id="report-project-select"
-                      value={projectId}
-                      onChange={(e) => setProjectId(e.target.value)}
-                      className="w-full min-h-[42px] px-3 rounded-xl bg-white border border-[#CBD5E1] text-xs font-semibold text-[#182230]"
-                    >
-                      {projects.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.name} ({p.code})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
               </div>
             )}
 
-            {/* Location * */}
-            <div className="space-y-1.5">
-              <label
-                htmlFor="location-select"
-                className="block text-sm font-bold text-[#182230]"
-              >
-                Location <span className="text-[#E52E2E]">*</span>
-              </label>
-              <select
-                id="location-select"
-                value={siteArea}
-                onChange={(e) => setSiteArea(e.target.value)}
-                className="w-full min-h-[46px] px-3.5 rounded-xl bg-white border border-[#CBD5E1] text-sm font-medium text-[#182230] focus:outline-none focus:border-[#0B4DA2] focus:ring-2 focus:ring-[#0B4DA2]/20"
-              >
-                {locationOptions.map((loc) => (
-                  <option key={loc} value={loc}>
-                    {loc}
-                  </option>
-                ))}
-              </select>
+            {/* Structured Observation Hierarchy: Location, Sub location, Unit, Stage */}
+            <div className="rounded-2xl bg-[#F4F7FB] border border-[#DDE5F0] p-3.5 space-y-3">
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="observation-location-preset"
+                  className="block text-sm font-bold text-[#0B3C7D]"
+                >
+                  Plant Observation Location <span className="text-[#E52E2E]">*</span>
+                </label>
+                <select
+                  id="observation-location-preset"
+                  value={locationId}
+                  onChange={(e) => handleSelectConfiguredLocation(e.target.value)}
+                  className="w-full min-h-[44px] px-3 rounded-xl bg-white border border-[#CBD5E1] text-sm font-medium text-[#182230] focus:outline-none focus:border-[#0B4DA2] focus:ring-2 focus:ring-[#0B4DA2]/20"
+                >
+                  {locations.map((loc) => (
+                    <option key={loc.id} value={loc.id}>
+                      {loc.location} · {loc.subLocation} ({loc.unit} / {loc.stage})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div className="space-y-1">
+                  <label
+                    htmlFor="report-location-name"
+                    className="block text-xs font-bold text-[#182230]"
+                  >
+                    Location <span className="text-[#E52E2E]">*</span>
+                  </label>
+                  <input
+                    id="report-location-name"
+                    type="text"
+                    value={locationName}
+                    onChange={(e) => setLocationName(e.target.value)}
+                    placeholder="e.g. Boiler Area"
+                    className="w-full min-h-[42px] px-3 rounded-xl bg-white border border-[#CBD5E1] text-sm text-[#182230]"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label
+                    htmlFor="report-sub-location"
+                    className="block text-xs font-bold text-[#182230]"
+                  >
+                    Sub location <span className="text-[#E52E2E]">*</span>
+                  </label>
+                  <input
+                    id="report-sub-location"
+                    type="text"
+                    value={subLocation}
+                    onChange={(e) => setSubLocation(e.target.value)}
+                    placeholder="e.g. Economizer Hopper Zone"
+                    className="w-full min-h-[42px] px-3 rounded-xl bg-white border border-[#CBD5E1] text-sm text-[#182230]"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label
+                    htmlFor="report-unit"
+                    className="block text-xs font-bold text-[#182230]"
+                  >
+                    Unit <span className="text-[#E52E2E]">*</span>
+                  </label>
+                  <input
+                    id="report-unit"
+                    type="text"
+                    value={unit}
+                    onChange={(e) => setUnit(e.target.value)}
+                    placeholder="e.g. Unit 6"
+                    className="w-full min-h-[42px] px-3 rounded-xl bg-white border border-[#CBD5E1] text-sm text-[#182230]"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label
+                    htmlFor="report-stage"
+                    className="block text-xs font-bold text-[#182230]"
+                  >
+                    Stage <span className="text-[#E52E2E]">*</span>
+                  </label>
+                  <input
+                    id="report-stage"
+                    type="text"
+                    value={stage}
+                    onChange={(e) => setStage(e.target.value)}
+                    placeholder="e.g. Stage I"
+                    className="w-full min-h-[42px] px-3 rounded-xl bg-white border border-[#CBD5E1] text-sm text-[#182230]"
+                  />
+                </div>
+              </div>
             </div>
 
             {/* Date & Time * matching Mockup Screen 5 */}
@@ -629,7 +701,7 @@ export function DailySafetyReportScreen({
                   {report.description}
                 </p>
                 <p className="text-xs text-[#526071] tabular-nums">
-                  {report.siteArea} · {formatDateReadable(report.dateKey)}{' '}
+                  {formatLocationHierarchy(report)} · {formatDateReadable(report.dateKey)}{' '}
                   {formatTimeShort(report.submittedAtIso)}
                 </p>
                 {report.photoUrl && (
@@ -662,7 +734,7 @@ export function DailySafetyReportScreen({
                   id="report-photo-modal-title"
                   className="font-display text-base font-bold text-[#0B3C7D]"
                 >
-                  {previewReport.category} · {previewReport.siteArea}
+                  {previewReport.category} · {formatLocationHierarchy(previewReport)}
                 </h3>
                 <p className="text-xs text-[#526071]">{previewReport.employeeName}</p>
               </div>

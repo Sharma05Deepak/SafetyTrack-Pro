@@ -1,8 +1,8 @@
 {
   "entities": {
-    "Project": {
-      "title": "Project",
-      "description": "Industrial project site managed under SafetyTrack Pro.",
+    "ObservationLocation": {
+      "title": "ObservationLocation",
+      "description": "Structured NTPC Barauni plant observation hierarchy defined by Location, Sub location, Unit, and Stage.",
       "type": "object",
       "properties": {
         "code": {
@@ -10,48 +10,221 @@
           "minLength": 2,
           "maxLength": 24,
           "pattern": "^[A-Z0-9\\-]+$",
-          "description": "Short project identifier code."
-        },
-        "name": {
-          "type": "string",
-          "minLength": 2,
-          "maxLength": 120,
-          "description": "Human-readable project name."
+          "description": "Short plant location identifier code."
         },
         "location": {
           "type": "string",
           "minLength": 2,
-          "maxLength": 160,
-          "description": "Geographic location of the project site."
+          "maxLength": 120,
+          "description": "Primary plant area or location name (e.g. Boiler Area, Turbine Hall)."
         },
-        "defaultSiteArea": {
+        "subLocation": {
           "type": "string",
           "minLength": 2,
           "maxLength": 120,
-          "description": "Default work zone or deck for field stewards."
+          "description": "Specific sub-location, deck, bay, or floor within the plant location."
+        },
+        "unit": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Generating unit or operational unit (e.g. Unit 6, Unit 7, Common)."
+        },
+        "stage": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Plant stage classification (e.g. Stage I, Stage II)."
         },
         "leadSupervisor": {
           "type": "string",
           "minLength": 2,
           "maxLength": 100,
-          "description": "Assigned HSE lead supervisor name."
+          "description": "Assigned HSE lead supervisor for this observation location."
         },
         "referenceLat": {
           "type": "number",
-          "description": "Site reference latitude."
+          "description": "Reference latitude for site proximity checks."
         },
         "referenceLng": {
           "type": "number",
-          "description": "Site reference longitude."
+          "description": "Reference longitude for site proximity checks."
         },
         "isActive": {
           "type": "boolean",
-          "description": "Whether the project is active for field reporting."
+          "description": "Whether this observation location is active for allotment and reporting."
         },
         "createdAt": {
           "type": "string",
           "format": "date-time",
-          "description": "Server timestamp when project was created."
+          "description": "Server timestamp when location was created."
+        }
+      },
+      "required": [
+        "code",
+        "location",
+        "subLocation",
+        "unit",
+        "stage",
+        "leadSupervisor",
+        "referenceLat",
+        "referenceLng",
+        "isActive",
+        "createdAt"
+      ]
+    },
+    "TrainingModule": {
+      "title": "TrainingModule",
+      "description": "Safety training module uploaded by HSE admins for field stewards.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 140
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "Safety Induction",
+            "Permit-to-Work & LOTO",
+            "Work at Height",
+            "Electrical Safety",
+            "Fire & Emergency",
+            "PPE & Ergonomics",
+            "Material Handling",
+            "Boiler & Turbine Safety",
+            "Other"
+          ]
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 400
+        },
+        "content": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 8000
+        },
+        "targetLocation": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "targetUnit": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "targetStage": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "durationMinutes": {
+          "type": "number"
+        },
+        "resourceUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "fileName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "fileMimeType": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 120
+        },
+        "fileDataUrl": {
+          "type": "string",
+          "maxLength": 450000
+        },
+        "uploadedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uploadedByName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "title",
+        "category",
+        "summary",
+        "content",
+        "targetLocation",
+        "targetUnit",
+        "targetStage",
+        "durationMinutes",
+        "uploadedByUid",
+        "uploadedByName",
+        "isActive",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Project": {
+      "title": "Project",
+      "description": "Legacy project site records retained for backwards read compatibility.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 24,
+          "pattern": "^[A-Z0-9\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "location": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 160
+        },
+        "defaultSiteArea": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "leadSupervisor": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "referenceLat": {
+          "type": "number"
+        },
+        "referenceLng": {
+          "type": "number"
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
         }
       },
       "required": [
@@ -68,7 +241,7 @@
     },
     "UserProfile": {
       "title": "UserProfile",
-      "description": "Operational employee profile without sensitive contact PII.",
+      "description": "Operational employee profile with job details and allotted observation hierarchy (without sensitive contact PII).",
       "type": "object",
       "properties": {
         "uid": {
@@ -97,6 +270,37 @@
           "minLength": 2,
           "maxLength": 100
         },
+        "department": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "assignedLocationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "assignedLocation": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "assignedSubLocation": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "assignedUnit": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "assignedStage": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
         "assignedProjectId": {
           "type": "string",
           "minLength": 1,
@@ -123,6 +327,9 @@
           "minLength": 1,
           "maxLength": 500
         },
+        "profileCompleted": {
+          "type": "boolean"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -138,8 +345,6 @@
         "fullName",
         "role",
         "jobTitle",
-        "assignedProjectId",
-        "assignedSiteArea",
         "shiftWindow",
         "certificationCode",
         "avatarUrl",
@@ -201,7 +406,7 @@
     },
     "AttendanceRecord": {
       "title": "AttendanceRecord",
-      "description": "Daily shift attendance record keyed by {uid}_{YYYY-MM-DD} to enforce server-side duplicate IN and invalid OUT prevention.",
+      "description": "Daily shift attendance record keyed by {uid}_{YYYY-MM-DD} anchored to Location, Sub location, Unit, and Stage.",
       "type": "object",
       "properties": {
         "uid": {
@@ -220,6 +425,32 @@
           "type": "string",
           "minLength": 2,
           "maxLength": 100
+        },
+        "locationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "locationName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "subLocation": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "unit": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "stage": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
         },
         "projectId": {
           "type": "string",
@@ -263,8 +494,6 @@
         "uid",
         "employeeId",
         "employeeName",
-        "projectId",
-        "projectName",
         "dateKey",
         "status",
         "checkIn",
@@ -274,7 +503,7 @@
     },
     "SafetyReport": {
       "title": "SafetyReport",
-      "description": "Daily HSE safety report submitted by field stewards.",
+      "description": "Daily HSE safety report submitted by field stewards for a specific Location, Sub location, Unit, and Stage.",
       "type": "object",
       "properties": {
         "uid": {
@@ -308,6 +537,32 @@
             "Emergency Drill",
             "Other"
           ]
+        },
+        "locationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "locationName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "subLocation": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "unit": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "stage": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
         },
         "projectId": {
           "type": "string",
@@ -367,9 +622,6 @@
         "employeeId",
         "employeeName",
         "category",
-        "projectId",
-        "projectName",
-        "siteArea",
         "description",
         "correctiveAction",
         "dateKey",
@@ -437,13 +689,21 @@
     }
   },
   "firestore": {
+    "/locations/{locationId}": {
+      "schema": { "$ref": "#/entities/ObservationLocation" },
+      "description": "Plant observation locations structured by Location, Sub location, Unit, and Stage."
+    },
+    "/training_modules/{moduleId}": {
+      "schema": { "$ref": "#/entities/TrainingModule" },
+      "description": "HSE safety training modules uploaded by administrators for field stewards."
+    },
     "/projects/{projectId}": {
       "schema": { "$ref": "#/entities/Project" },
-      "description": "Industrial project sites available for steward assignment and reporting."
+      "description": "Legacy project site records retained for backwards compatibility."
     },
     "/users/{uid}": {
       "schema": { "$ref": "#/entities/UserProfile" },
-      "description": "Operational employee profiles without PII."
+      "description": "Operational employee profiles with job details and allotted observation location."
     },
     "/users/{uid}/private/{docId}": {
       "schema": { "$ref": "#/entities/UserPrivateContact" },

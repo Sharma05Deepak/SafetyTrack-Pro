@@ -1,11 +1,16 @@
 import { useMemo, useState } from 'react';
 import { Camera, Clock, MapPin, Search, X } from 'lucide-react';
-import type { AttendanceRecord, ProjectSite, UserAccount } from '../types/safety';
+import type {
+  AttendanceRecord,
+  ObservationLocation,
+  UserAccount,
+} from '../types/safety';
 import {
   evaluateSiteProximity,
   filterAttendanceRecords,
   formatCoord,
   formatDateReadable,
+  formatLocationHierarchy,
   formatShiftDuration,
   formatTimeShort,
 } from '../utils/safetyLogic';
@@ -14,7 +19,7 @@ import { SafeImage } from './SafeImage';
 interface AttendanceHistoryScreenProps {
   currentUser: UserAccount;
   allUsers: UserAccount[];
-  projects: ProjectSite[];
+  locations: ObservationLocation[];
   records: AttendanceRecord[];
   onGoToAttendance: () => void;
 }
@@ -30,7 +35,7 @@ interface PhotoPreviewModalState {
 export function AttendanceHistoryScreen({
   currentUser,
   allUsers,
-  projects,
+  locations,
   records,
   onGoToAttendance,
 }: AttendanceHistoryScreenProps) {
@@ -38,22 +43,22 @@ export function AttendanceHistoryScreen({
   const [employeeScope, setEmployeeScope] = useState<string>(
     isAdmin ? 'ALL' : currentUser.employeeId
   );
-  const [projectScope, setProjectScope] = useState<string>('ALL');
+  const [locationScope, setLocationScope] = useState<string>('ALL');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'on_duty' | 'shift_completed'>(
     'ALL'
   );
   const [searchQuery, setSearchQuery] = useState('');
   const [photoModal, setPhotoModal] = useState<PhotoPreviewModalState | null>(null);
 
-  const projectMap = useMemo(
-    () => new Map(projects.map((p) => [p.id, p])),
-    [projects]
+  const locationMap = useMemo(
+    () => new Map(locations.map((loc) => [loc.id, loc])),
+    [locations]
   );
 
   const filteredRecords = useMemo(() => {
     const base = filterAttendanceRecords(records, {
       employeeId: isAdmin ? employeeScope : currentUser.employeeId,
-      projectId: projectScope,
+      locationId: locationScope,
       status: statusFilter,
       query: searchQuery,
     });
@@ -67,7 +72,7 @@ export function AttendanceHistoryScreen({
     isAdmin,
     employeeScope,
     currentUser.employeeId,
-    projectScope,
+    locationScope,
     statusFilter,
     searchQuery,
   ]);
@@ -82,8 +87,8 @@ export function AttendanceHistoryScreen({
             Shift Attendance Log
           </h2>
           <p className="text-xs text-[#525D57] mt-0.5">
-            Recorded IN/OUT timestamps, foreground GPS coordinates, site proximity, and
-            verification photos stored in Cloud Firestore.
+            Recorded IN/OUT timestamps, allotted Location / Unit / Stage, foreground GPS
+            coordinates, and verification photos stored in Cloud Firestore.
           </p>
         </div>
         <span className="text-xs font-mono tabular-nums text-[#525D57]">
@@ -106,21 +111,21 @@ export function AttendanceHistoryScreen({
             aria-label="Search attendance history"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search date, project, employee..."
-            className="w-full min-h-[42px] pl-9 pr-3 rounded-xl bg-white border border-[#E2E6E3] text-sm text-[#1F2421] placeholder:text-[#6B7570] focus:outline-none focus:border-[#16834A]"
+            placeholder="Search date, location, unit, stage..."
+            className="w-full min-h-[42px] pl-9 pr-3 rounded-xl bg-white border border-[#E2E6E3] text-sm text-[#1F2421] placeholder:text-[#6B7570] focus:outline-none focus:border-[#0B4DA2]"
           />
         </div>
 
         <select
-          aria-label="Filter attendance by project"
-          value={projectScope}
-          onChange={(e) => setProjectScope(e.target.value)}
-          className="w-full min-h-[42px] px-3 rounded-xl bg-white border border-[#E2E6E3] text-sm text-[#1F2421] focus:outline-none focus:border-[#16834A]"
+          aria-label="Filter attendance by observation location"
+          value={locationScope}
+          onChange={(e) => setLocationScope(e.target.value)}
+          className="w-full min-h-[42px] px-3 rounded-xl bg-white border border-[#E2E6E3] text-sm text-[#1F2421] focus:outline-none focus:border-[#0B4DA2]"
         >
-          <option value="ALL">All Projects ({projects.length})</option>
-          {projects.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name}
+          <option value="ALL">All Locations ({locations.length})</option>
+          {locations.map((loc) => (
+            <option key={loc.id} value={loc.id}>
+              {loc.location} · {loc.unit} ({loc.stage})
             </option>
           ))}
         </select>
@@ -131,7 +136,7 @@ export function AttendanceHistoryScreen({
           onChange={(e) =>
             setStatusFilter(e.target.value as 'ALL' | 'on_duty' | 'shift_completed')
           }
-          className="w-full min-h-[42px] px-3 rounded-xl bg-white border border-[#E2E6E3] text-sm text-[#1F2421] focus:outline-none focus:border-[#16834A]"
+          className="w-full min-h-[42px] px-3 rounded-xl bg-white border border-[#E2E6E3] text-sm text-[#1F2421] focus:outline-none focus:border-[#0B4DA2]"
         >
           <option value="ALL">All Shift Statuses</option>
           <option value="on_duty">Currently On Duty</option>
@@ -140,12 +145,12 @@ export function AttendanceHistoryScreen({
 
         {isAdmin ? (
           <select
-            aria-label="Filter attendance by employee"
+            aria-label="Filter attendance by member"
             value={employeeScope}
             onChange={(e) => setEmployeeScope(e.target.value)}
-            className="w-full min-h-[42px] px-3 rounded-xl bg-white border border-[#E2E6E3] text-sm text-[#1F2421] focus:outline-none focus:border-[#16834A]"
+            className="w-full min-h-[42px] px-3 rounded-xl bg-white border border-[#E2E6E3] text-sm text-[#1F2421] focus:outline-none focus:border-[#0B4DA2]"
           >
-            <option value="ALL">All Employees ({allUsers.length})</option>
+            <option value="ALL">All Members ({allUsers.length})</option>
             <option value={currentUser.employeeId}>
               My Attendance ({currentUser.fullName})
             </option>
@@ -166,7 +171,7 @@ export function AttendanceHistoryScreen({
 
       {filteredRecords.length === 0 ? (
         <div className="rounded-3xl bg-[#F4F5F4] border border-[#E2E6E3] p-8 text-center space-y-3">
-          <Clock className="w-8 h-8 text-[#16834A] mx-auto" aria-hidden="true" />
+          <Clock className="w-8 h-8 text-[#0B4DA2] mx-auto" aria-hidden="true" />
           <p className="text-sm font-semibold text-[#1F2421]">
             No attendance records match the current filters
           </p>
@@ -176,7 +181,7 @@ export function AttendanceHistoryScreen({
           <button
             type="button"
             onClick={onGoToAttendance}
-            className="inline-flex items-center justify-center min-h-[44px] px-5 py-2 rounded-xl bg-[#16834A] text-white text-sm font-medium hover:bg-[#11693B]"
+            className="inline-flex items-center justify-center min-h-[44px] px-5 py-2 rounded-xl bg-[#0B4DA2] text-white text-sm font-medium hover:bg-[#083A7E]"
           >
             Open Attendance Screen
           </button>
@@ -188,12 +193,13 @@ export function AttendanceHistoryScreen({
               rec.checkIn?.timestampIso,
               rec.checkOut?.timestampIso
             );
-            const proj = projectMap.get(rec.projectId);
+            const locObj = locationMap.get(rec.locationId);
+            const locLabel = formatLocationHierarchy(rec);
             const inProximity = rec.checkIn
-              ? evaluateSiteProximity(rec.checkIn.gps, proj)
+              ? evaluateSiteProximity(rec.checkIn.gps, locObj)
               : null;
             const outProximity = rec.checkOut
-              ? evaluateSiteProximity(rec.checkOut.gps, proj)
+              ? evaluateSiteProximity(rec.checkOut.gps, locObj)
               : null;
 
             return (
@@ -211,7 +217,7 @@ export function AttendanceHistoryScreen({
                         : ''}
                     </h3>
                     <p className="text-xs text-[#525D57] mt-0.5">
-                      {rec.projectName} · Cloud Firestore Verified
+                      {locLabel} · Cloud Firestore Verified
                     </p>
                   </div>
                   <div className="sm:text-right">
@@ -235,7 +241,7 @@ export function AttendanceHistoryScreen({
                               title: `Attendance IN · ${rec.employeeName}`,
                               subtitle: `${formatDateReadable(rec.dateKey)} at ${formatTimeShort(
                                 rec.checkIn!.timestampIso
-                              )} · ${rec.projectName}`,
+                              )} · ${locLabel}`,
                               photoUrl: rec.checkIn!.photoUrl,
                               coords: `${formatCoord(
                                 rec.checkIn!.gps.latitude,
@@ -248,7 +254,7 @@ export function AttendanceHistoryScreen({
                             })
                           }
                           aria-label={`Inspect Attendance IN photo for ${rec.employeeName} on ${rec.dateKey}`}
-                          className="w-24 h-20 rounded-2xl overflow-hidden border border-[#E2E6E3] shrink-0 relative group focus-visible:outline-2 focus-visible:outline-[#16834A]"
+                          className="w-24 h-20 rounded-2xl overflow-hidden border border-[#E2E6E3] shrink-0 relative group focus-visible:outline-2 focus-visible:outline-[#0B4DA2]"
                         >
                           <SafeImage
                             src={rec.checkIn.photoUrl}
@@ -258,7 +264,7 @@ export function AttendanceHistoryScreen({
                           />
                         </button>
                         <div className="space-y-1 min-w-0">
-                          <p className="text-xs font-semibold text-[#16834A]">
+                          <p className="text-xs font-semibold text-[#0FA339]">
                             Attendance IN
                           </p>
                           <p className="font-mono text-base font-semibold text-[#1F2421] tabular-nums">
@@ -266,7 +272,7 @@ export function AttendanceHistoryScreen({
                           </p>
                           <p className="text-xs text-[#525D57] font-mono tabular-nums flex items-center gap-1">
                             <MapPin
-                              className="w-3.5 h-3.5 shrink-0 text-[#16834A]"
+                              className="w-3.5 h-3.5 shrink-0 text-[#0B4DA2]"
                               aria-hidden="true"
                             />
                             <span className="truncate">
@@ -296,7 +302,7 @@ export function AttendanceHistoryScreen({
                               title: `Attendance OUT · ${rec.employeeName}`,
                               subtitle: `${formatDateReadable(rec.dateKey)} at ${formatTimeShort(
                                 rec.checkOut!.timestampIso
-                              )} · ${rec.projectName}`,
+                              )} · ${locLabel}`,
                               photoUrl: rec.checkOut!.photoUrl,
                               coords: `${formatCoord(
                                 rec.checkOut!.gps.latitude,
@@ -309,7 +315,7 @@ export function AttendanceHistoryScreen({
                             })
                           }
                           aria-label={`Inspect Attendance OUT photo for ${rec.employeeName} on ${rec.dateKey}`}
-                          className="w-24 h-20 rounded-2xl overflow-hidden border border-[#E2E6E3] shrink-0 relative group focus-visible:outline-2 focus-visible:outline-[#16834A]"
+                          className="w-24 h-20 rounded-2xl overflow-hidden border border-[#E2E6E3] shrink-0 relative group focus-visible:outline-2 focus-visible:outline-[#0B4DA2]"
                         >
                           <SafeImage
                             src={rec.checkOut.photoUrl}

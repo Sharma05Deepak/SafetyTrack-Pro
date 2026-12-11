@@ -15,7 +15,7 @@ import type {
   AttendancePunch,
   AttendanceRecord,
   GpsFix,
-  ProjectSite,
+  ObservationLocation,
   UserAccount,
 } from '../types/safety';
 import {
@@ -30,14 +30,14 @@ const CHECKOUT_HERO_IMAGE = `${import.meta.env.BASE_URL}src/assets/images/attend
 
 interface AttendanceScreenProps {
   user: UserAccount;
-  assignedProject: ProjectSite;
-  hasProjects: boolean;
+  assignedLocation: ObservationLocation;
+  hasLocations: boolean;
   todayRecord?: AttendanceRecord;
   onRecordAttendance: (
     action: 'IN' | 'OUT',
     punch: AttendancePunch
   ) => Promise<{ ok: boolean; error?: string }>;
-  onNavigateAdmin: () => void;
+  onOpenAdminPanel: () => void;
   onModeChange?: (mode: 'IN' | 'OUT') => void;
 }
 
@@ -55,11 +55,11 @@ function formatMockupDateTime(date: Date): string {
 
 export function AttendanceScreen({
   user,
-  assignedProject,
-  hasProjects,
+  assignedLocation,
+  hasLocations,
   todayRecord,
   onRecordAttendance,
-  onNavigateAdmin,
+  onOpenAdminPanel,
   onModeChange,
 }: AttendanceScreenProps) {
   const [mode, setMode] = useState<'IN' | 'OUT'>(() =>
@@ -231,9 +231,9 @@ export function AttendanceScreen({
     setFeedbackError(null);
     setFeedbackSuccess(null);
 
-    if (!hasProjects) {
+    if (!hasLocations) {
       setFeedbackError(
-        'No active project exists yet. Create a project in Admin Dashboard before recording attendance.'
+        'No active observation location exists yet. Add a Location in the Admin Panel before recording attendance.'
       );
       return;
     }
@@ -316,28 +316,28 @@ export function AttendanceScreen({
     setFeedbackSuccess(action);
   };
 
-  if (!hasProjects) {
+  if (!hasLocations) {
     return (
       <div className="p-4 sm:p-6">
         <section className="rounded-3xl bg-white border border-[#DDE5F0] p-8 text-center space-y-4 max-w-xl mx-auto shadow-xs">
           <Building2 className="w-10 h-10 text-[#0B4DA2] mx-auto" aria-hidden="true" />
           <div className="space-y-1.5">
             <h2 className="font-display text-xl font-bold text-[#182230]">
-              No Active Project Configured
+              No Active Observation Location Configured
             </h2>
             <p className="text-sm text-[#526071] leading-relaxed">
               {user.role === 'admin'
-                ? 'Create your first industrial project site in Admin Dashboard before recording shift attendance.'
-                : 'An HSE Administrator must configure an active plant site before attendance can be submitted.'}
+                ? 'Add your first plant Location, Sub location, Unit, and Stage in the Admin Panel before recording shift attendance.'
+                : 'An HSE Administrator must configure an active observation location before attendance can be submitted.'}
             </p>
           </div>
           {user.role === 'admin' && (
             <button
               type="button"
-              onClick={onNavigateAdmin}
+              onClick={onOpenAdminPanel}
               className="inline-flex items-center justify-center min-h-[46px] px-6 py-2.5 rounded-full bg-[#0B4DA2] hover:bg-[#083A7E] text-white text-sm font-bold transition-colors"
             >
-              Open Admin Dashboard
+              Open Admin Panel
             </button>
           )}
         </section>
@@ -350,9 +350,16 @@ export function AttendanceScreen({
   const displayDate = activePunch ? new Date(activePunch.timestampIso) : now;
   const showSuccessBanner = Boolean(activePunch) || feedbackSuccess === mode;
   const displayLocation =
-    assignedProject.name && assignedProject.name !== 'No Project Assigned'
-      ? assignedProject.name
-      : 'NTPC Barauni Plant';
+    user.assignedLocation && user.assignedLocation !== 'Unassigned'
+      ? user.assignedLocation
+      : assignedLocation.location || 'NTPC Barauni Plant';
+  const displaySubParts = [
+    user.assignedSubLocation || assignedLocation.subLocation,
+    user.assignedUnit || assignedLocation.unit,
+    user.assignedStage || assignedLocation.stage,
+  ]
+    .filter((v) => v && v !== 'Unassigned')
+    .join(' · ');
 
   return (
     <div className="bg-white min-h-[calc(100vh-3.5rem)] lg:min-h-0 lg:my-5 lg:mx-6 lg:rounded-3xl lg:border lg:border-[#DDE5F0] lg:overflow-hidden lg:shadow-sm">
@@ -575,7 +582,7 @@ export function AttendanceScreen({
 
         <hr className="w-full border-[#DDE5F0]" />
 
-        {/* Location Block matching Mockup Screens 3 & 4 */}
+        {/* Observation Location Block (Location · Sub location · Unit · Stage) */}
         <div className="flex items-center justify-center gap-3 text-left">
           <MapPin
             className="w-7 h-7 text-[#0B4DA2] shrink-0"
@@ -583,10 +590,15 @@ export function AttendanceScreen({
             aria-hidden="true"
           />
           <div>
-            <p className="text-xs font-medium text-[#526071]">Location</p>
+            <p className="text-xs font-medium text-[#526071]">Allotted Observation Location</p>
             <p className="text-sm sm:text-base font-bold text-[#182230]">
               {displayLocation}
             </p>
+            {displaySubParts && (
+              <p className="text-xs font-semibold text-[#0B4DA2] mt-0.5">
+                {displaySubParts}
+              </p>
+            )}
           </div>
         </div>
 
@@ -606,7 +618,7 @@ export function AttendanceScreen({
               {formatCoord(lastGps.latitude, 'lat')} · {formatCoord(lastGps.longitude, 'lng')}
             </p>
             {(() => {
-              const prox = evaluateSiteProximity(lastGps, assignedProject);
+              const prox = evaluateSiteProximity(lastGps, assignedLocation);
               return prox ? (
                 <p className="text-[11px] text-[#526071]">{prox.summary}</p>
               ) : null;

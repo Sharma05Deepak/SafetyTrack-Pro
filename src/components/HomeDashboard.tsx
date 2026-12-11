@@ -15,27 +15,34 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  AdminSection,
   AppScreen,
   AttendanceRecord,
-  ProjectSite,
+  ObservationLocation,
   ReportQuickPreset,
   SafetyReport,
   UserAccount,
 } from '../types/safety';
-import { formatTimeShort, getAttendanceStatus } from '../utils/safetyLogic';
+import {
+  formatLocationHierarchy,
+  formatTimeShort,
+  getAttendanceStatus,
+} from '../utils/safetyLogic';
 import { SafeImage } from './SafeImage';
 
 const PLANT_HERO_IMAGE = `${import.meta.env.BASE_URL}src/assets/images/ntpc_barauni_plant_hero_1796642137506.jpg`;
 
 interface HomeDashboardProps {
   user: UserAccount;
-  assignedProject: ProjectSite;
-  hasProjects: boolean;
+  assignedLocation: ObservationLocation;
+  hasLocations: boolean;
+  trainingCount: number;
   todayRecord?: AttendanceRecord;
   todayReports: SafetyReport[];
   todayDateKey: string;
   onNavigate: (screen: AppScreen) => void;
   onOpenReport: (preset: ReportQuickPreset) => void;
+  onOpenAdminPanel: (section?: AdminSection) => void;
 }
 
 function formatCompactDate(dateKey: string): string {
@@ -49,16 +56,27 @@ function formatCompactDate(dateKey: string): string {
 
 export function HomeDashboard({
   user,
-  assignedProject,
-  hasProjects,
+  assignedLocation,
+  hasLocations,
+  trainingCount,
   todayRecord,
   todayReports,
   todayDateKey,
   onNavigate,
   onOpenReport,
+  onOpenAdminPanel,
 }: HomeDashboardProps) {
   const [selectedReport, setSelectedReport] = useState<SafetyReport | null>(null);
   const status = getAttendanceStatus(todayRecord);
+  const heroLocationLabel =
+    user.assignedLocation && user.assignedLocation !== 'Unassigned'
+      ? formatLocationHierarchy({
+          locationName: user.assignedLocation,
+          subLocation: user.assignedSubLocation,
+          unit: user.assignedUnit,
+          stage: user.assignedStage,
+        })
+      : formatLocationHierarchy(assignedLocation);
 
   const latestReport = todayReports[0];
   const lastUpdatedDate = formatCompactDate(todayDateKey);
@@ -165,7 +183,7 @@ export function HomeDashboard({
             Always
           </h2>
           <p className="mt-1.5 text-xs sm:text-sm font-medium text-white/90 hidden sm:block">
-            {assignedProject.name} · {user.assignedSiteArea}
+            {heroLocationLabel}
           </p>
         </div>
       </section>
@@ -220,8 +238,8 @@ export function HomeDashboard({
           </div>
         </section>
 
-        {/* Admin First-Run Empty Project Banner */}
-        {!hasProjects && (
+        {/* Admin First-Run Empty Location Banner */}
+        {!hasLocations && (
           <section className="rounded-2xl bg-[#EBF3FF] border border-[#C9DFFE] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-start gap-3">
               <Building2
@@ -231,23 +249,23 @@ export function HomeDashboard({
               <div className="space-y-0.5">
                 <h3 className="font-display text-sm font-bold text-[#0B3C7D]">
                   {user.role === 'admin'
-                    ? 'Configure NTPC Barauni project site'
-                    : 'Waiting for project site assignment'}
+                    ? 'Configure plant observation locations'
+                    : 'Waiting for observation location assignment'}
                 </h3>
                 <p className="text-xs text-[#526071]">
                   {user.role === 'admin'
-                    ? 'Add your active plant site in Admin Dashboard to enable shift attendance & reports.'
-                    : 'Your HSE Administrator will assign an active plant site shortly.'}
+                    ? 'Add Location, Sub location, Unit, and Stage entries in the Admin Panel to enable shift attendance & reports.'
+                    : 'Your HSE Administrator will configure active plant observation locations shortly.'}
                 </p>
               </div>
             </div>
             {user.role === 'admin' && (
               <button
                 type="button"
-                onClick={() => onNavigate('admin')}
+                onClick={() => onOpenAdminPanel('locations')}
                 className="min-h-[42px] px-4 py-2 rounded-xl bg-[#0B4DA2] hover:bg-[#083A7E] text-white text-xs font-bold whitespace-nowrap shrink-0 transition-colors"
               >
-                Create Project
+                Add Locations
               </button>
             )}
           </section>
@@ -325,28 +343,28 @@ export function HomeDashboard({
           </button>
         </section>
 
-        {/* Compact Admin Control Shortcut (Admin Users Only) */}
+        {/* Separate HSE Admin Panel Launcher (Admin Users Only) */}
         {user.role === 'admin' && (
-          <section>
+          <section className="space-y-2.5">
             <button
               type="button"
-              onClick={() => onNavigate('admin')}
-              className="w-full rounded-2xl bg-white border border-[#C9DFFE] hover:bg-[#EBF3FF] px-4 py-3 flex items-center justify-between gap-3 shadow-2xs transition-colors text-left"
+              onClick={() => onOpenAdminPanel('overview')}
+              className="w-full rounded-2xl bg-[#07254D] hover:bg-[#0A3063] border border-[#0B4DA2] px-4 py-3.5 flex items-center justify-between gap-3 shadow-sm transition-colors text-left"
             >
               <div className="flex items-center gap-3 min-w-0">
-                <div className="w-10 h-10 rounded-xl bg-[#EBF3FF] flex items-center justify-center shrink-0">
-                  <LayoutDashboard className="w-5 h-5 text-[#0B4DA2]" aria-hidden="true" />
+                <div className="w-10 h-10 rounded-xl bg-white/12 flex items-center justify-center shrink-0">
+                  <LayoutDashboard className="w-5 h-5 text-[#FFC107]" aria-hidden="true" />
                 </div>
                 <div className="min-w-0">
-                  <p className="font-display text-sm font-bold text-[#0B3C7D]">
-                    HSE Admin Dashboard
+                  <p className="font-display text-sm font-bold text-white">
+                    Open Separate HSE Admin Panel
                   </p>
-                  <p className="text-xs text-[#526071] truncate">
-                    Manage sites, employee roster, attendance &amp; report approvals
+                  <p className="text-xs text-white/75 truncate">
+                    Locations, Units &amp; Stages · Training Modules ({trainingCount}) · Members &amp; Approvals
                   </p>
                 </div>
               </div>
-              <ChevronRight className="w-5 h-5 text-[#0B4DA2] shrink-0" aria-hidden="true" />
+              <ChevronRight className="w-5 h-5 text-[#FFC107] shrink-0" aria-hidden="true" />
             </button>
           </section>
         )}
@@ -416,13 +434,13 @@ export function HomeDashboard({
             <div className="flex items-start justify-between gap-4">
               <div>
                 <p className="text-xs font-bold text-[#0B4DA2]">
-                  {selectedReport.category} · {selectedReport.projectName}
+                  {selectedReport.category} · {selectedReport.locationName}
                 </p>
                 <h3
                   id="report-detail-title"
                   className="font-display text-lg font-bold text-[#182230] mt-1"
                 >
-                  {selectedReport.siteArea}
+                  {formatLocationHierarchy(selectedReport)}
                 </h3>
               </div>
               <button

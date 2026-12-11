@@ -23,63 +23,77 @@ import {
 } from './utils/nativeGoogleAuth';
 import {
   bootstrapLiveUser,
-  createLiveProject,
+  completeMemberOnboarding,
+  createLiveLocation,
+  createLiveTrainingModule,
   deleteLiveAttendanceRecord,
   deleteLiveEmployee,
-  deleteLiveProject,
+  deleteLiveLocation,
   deleteLiveSafetyReport,
+  deleteLiveTrainingModule,
   recordLiveAttendanceInFirestore,
   reviewLiveSafetyReport,
   submitLiveSafetyReport,
   subscribeLiveWorkspace,
   updateLiveAttendanceRecord,
   updateLiveEmployeeAssignment,
+  updateLiveLocation,
   updateLiveOwnProfile,
-  updateLiveProject,
   updateLiveSafetyReport,
+  updateLiveTrainingModule,
   type EmployeeAssignmentUpdates,
   type SafetyReportAdminUpdates,
 } from './services/firestoreService';
 import type {
+  AdminSection,
   AppScreen,
+  AppViewMode,
   AttendancePunch,
   AttendanceRecord,
   AuditLogEntry,
-  ProjectSite,
+  MemberOnboardingDraft,
+  ObservationLocation,
   ReportQuickPreset,
   SafetyReport,
   SafetyReportDraft,
   SafetyReportStatus,
+  TrainingModule,
+  TrainingModuleDraft,
   UserAccount,
 } from './types/safety';
 import {
-  canAccessScreen,
+  canAccessAdminPanel,
   computeAdminMetrics,
+  formatLocationHierarchy,
   getTodayAttendanceForEmployee,
-  validateNewProjectDraft,
+  validateLocationDraft,
+  validateMemberOnboardingDraft,
   validateProfileUpdateDraft,
   validateSafetyReportDraft,
-  type NewProjectDraft,
+  validateTrainingModuleDraft,
+  type NewLocationDraft,
   type ProfileUpdateDraft,
 } from './utils/safetyLogic';
-import { AdminDashboardScreen } from './components/AdminDashboardScreen';
+import { AdminPanel } from './components/AdminPanel';
 import { AppShell } from './components/AppShell';
 import { AttendanceHistoryScreen } from './components/AttendanceHistoryScreen';
 import { AttendanceScreen } from './components/AttendanceScreen';
 import { DailySafetyReportScreen } from './components/DailySafetyReportScreen';
 import { HomeDashboard } from './components/HomeDashboard';
 import { LoginScreen } from './components/LoginScreen';
+import { MemberOnboardingScreen } from './components/MemberOnboardingScreen';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { ProfileScreen } from './components/ProfileScreen';
 import { ReportsAnalyticsScreen } from './components/ReportsAnalyticsScreen';
 import { SafetyLibraryScreen } from './components/SafetyLibraryScreen';
 
-const UNASSIGNED_PROJECT: ProjectSite = {
+const UNASSIGNED_LOCATION: ObservationLocation = {
   id: 'unassigned',
   code: 'NTPC-BRN',
-  name: 'NTPC Barauni Plant',
-  location: 'Barauni, Bihar',
-  defaultSiteArea: 'Material Handling Area',
+  location: 'NTPC Barauni Plant',
+  subLocation: 'Main Plant Area',
+  unit: 'Common',
+  stage: 'Stage I',
   leadSupervisor: 'HSE Administrator',
   referenceLat: 25.3988,
   referenceLng: 86.0219,
@@ -93,6 +107,15 @@ const REPORT_PRESET_TITLES: Record<ReportQuickPreset, string> = {
   emergency: 'Emergency Incident',
 };
 
+function hasAdminPanelQueryParam(): boolean {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    return params.get('panel') === 'admin';
+  } catch {
+    return false;
+  }
+}
+
 export default function App() {
   const todayDateKey = useMemo(() => getTodayDateKey(), []);
 
@@ -103,12 +126,18 @@ export default function App() {
   const [liveSyncError, setLiveSyncError] = useState<Error | null>(null);
 
   const [currentUser, setCurrentUser] = useState<UserAccount | null>(null);
+  const [viewMode, setViewMode] = useState<AppViewMode>(() =>
+    hasAdminPanelQueryParam() ? 'admin' : 'field'
+  );
+  const [adminInitialSection, setAdminInitialSection] =
+    useState<AdminSection>('overview');
   const [activeScreen, setActiveScreen] = useState<AppScreen>('home');
   const [reportPreset, setReportPreset] = useState<ReportQuickPreset>('near_miss');
   const [attendanceMode, setAttendanceMode] = useState<'IN' | 'OUT'>('IN');
 
   // Live Cloud Firestore state
-  const [projects, setProjects] = useState<ProjectSite[]>([]);
+  const [locations, setLocations] = useState<ObservationLocation[]>([]);
+  const [trainingModules, setTrainingModules] = useState<TrainingModule[]>([]);
   const [users, setUsers] = useState<UserAccount[]>([]);
   const [attendanceRecords, setAttendanceRecords] = useState<AttendanceRecord[]>([]);
   const [reports, setReports] = useState<SafetyReport[]>([]);
@@ -135,7 +164,8 @@ export default function App() {
           setAuthReady(true);
           setGoogleLoading(false);
           setCurrentUser(null);
-          setProjects([]);
+          setLocations([]);
+          setTrainingModules([]);
           setUsers([]);
           setAttendanceRecords([]);
           setReports([]);
@@ -147,16 +177,24 @@ export default function App() {
       setGoogleLoading(true);
       setAuthError(null);
       try {
-        const { user, projects: loadedProjects } = await bootstrapLiveUser(firebaseUser);
+        const { user, locations: loadedLocations } = await bootstrapLiveUser(
+          firebaseUser
+        );
         if (cancelled) return;
-        setProjects(loadedProjects);
+        setLocations(loadedLocations);
         setCurrentUser(user);
         setActiveScreen('home');
+        if (canAccessAdminPanel(user.role) && hasAdminPanelQueryParam()) {
+          setViewMode('admin');
+        } else {
+          setViewMode('field');
+        }
         setGoogleLoading(false);
         setAuthReady(true);
 
         activeUnsub = subscribeLiveWorkspace(user, {
-          onProjects: (nextProjects) => setProjects(nextProjects),
+          onLocations: (nextLocations) => setLocations(nextLocations),
+          onTrainingModules: (nextModules) => setTrainingModules(nextModules),
           onUsers: (nextUsers) => {
             setUsers(nextUsers);
             const updatedSelf = nextUsers.find((u) => u.id === user.id);
@@ -271,21 +309,56 @@ export default function App() {
     await signOut(auth);
     await signOutNativeGoogle();
     setCurrentUser(null);
+    setViewMode('field');
     setActiveScreen('home');
   };
 
   const handleNavigate = (screen: AppScreen) => {
     if (!currentUser) return;
-    if (!canAccessScreen(currentUser.role, screen)) {
-      return;
-    }
     setActiveScreen(screen);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleOpenAdminPanel = (section: AdminSection = 'overview') => {
+    if (!currentUser || !canAccessAdminPanel(currentUser.role)) return;
+    setAdminInitialSection(section);
+    setViewMode('admin');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleSwitchToFieldApp = () => {
+    setViewMode('field');
+    setActiveScreen('home');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleOpenReportPreset = (preset: ReportQuickPreset) => {
     setReportPreset(preset);
     handleNavigate('report');
+  };
+
+  const handleCompleteOnboarding = async (
+    draft: MemberOnboardingDraft
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (!currentUser) {
+      return { ok: false, error: 'Sign in required.' };
+    }
+    const validation = validateMemberOnboardingDraft(draft);
+    if (!validation.ok) return validation;
+
+    try {
+      const updated = await completeMemberOnboarding(currentUser, draft);
+      setCurrentUser(updated);
+      return { ok: true };
+    } catch (err) {
+      return {
+        ok: false,
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Unable to save member onboarding details.',
+      };
+    }
   };
 
   const handleRecordAttendance = async (
@@ -296,19 +369,20 @@ export default function App() {
       return { ok: false, error: 'Sign in required.' };
     }
 
-    const assignedProject =
-      projects.find((p) => p.id === currentUser.assignedProjectId) ?? projects[0];
-    if (!assignedProject) {
+    const assignedLocation =
+      locations.find((loc) => loc.id === currentUser.assignedLocationId) ??
+      locations[0];
+    if (!assignedLocation) {
       return {
         ok: false,
         error:
-          'No active industrial project exists yet. Create a project in the Admin Dashboard first.',
+          'No active observation location exists yet. Add a Location in the Admin Panel first.',
       };
     }
 
     return recordLiveAttendanceInFirestore(
       currentUser,
-      assignedProject,
+      assignedLocation,
       action,
       todayDateKey,
       punch
@@ -326,15 +400,17 @@ export default function App() {
       return validation;
     }
 
-    const project = projects.find((p) => p.id === draft.projectId) ?? projects[0];
-    if (!project) {
+    const location =
+      locations.find((loc) => loc.id === draft.locationId) ?? locations[0];
+    if (!location) {
       return {
         ok: false,
-        error: 'Create at least one industrial project before submitting safety reports.',
+        error:
+          'Add at least one plant observation location before submitting safety reports.',
       };
     }
 
-    return submitLiveSafetyReport(currentUser, project, draft, todayDateKey);
+    return submitLiveSafetyReport(currentUser, location, draft, todayDateKey);
   };
 
   const handleReviewReport = async (
@@ -382,80 +458,149 @@ export default function App() {
     }
   };
 
-  const handleCreateProject = async (
-    draft: NewProjectDraft
+  const handleCreateLocation = async (
+    draft: NewLocationDraft
   ): Promise<{ ok: boolean; error?: string }> => {
     if (!currentUser || currentUser.role !== 'admin') {
       return { ok: false, error: 'Administrator access required.' };
     }
-    const check = validateNewProjectDraft(draft);
+    const check = validateLocationDraft(draft);
     if (!check.ok) return check;
 
-    const projectData: Omit<ProjectSite, 'id'> = {
+    const locationData: Omit<ObservationLocation, 'id'> = {
       code: draft.code.trim().toUpperCase(),
-      name: draft.name.trim(),
       location: draft.location.trim(),
-      defaultSiteArea: draft.defaultSiteArea.trim(),
+      subLocation: draft.subLocation.trim(),
+      unit: draft.unit.trim(),
+      stage: draft.stage.trim(),
       leadSupervisor: draft.leadSupervisor.trim(),
       referenceLat: Number(draft.referenceLat),
       referenceLng: Number(draft.referenceLng),
     };
 
     try {
-      await createLiveProject(currentUser, projectData);
+      await createLiveLocation(currentUser, locationData);
       return { ok: true };
     } catch (err) {
       return {
         ok: false,
-        error: err instanceof Error ? err.message : 'Unable to create project.',
+        error: err instanceof Error ? err.message : 'Unable to add location.',
       };
     }
   };
 
-  const handleUpdateProject = async (
-    projectId: string,
-    draft: NewProjectDraft
+  const handleUpdateLocation = async (
+    locationId: string,
+    draft: NewLocationDraft
   ): Promise<{ ok: boolean; error?: string }> => {
     if (!currentUser || currentUser.role !== 'admin') {
       return { ok: false, error: 'Administrator access required.' };
     }
-    const check = validateNewProjectDraft(draft);
+    const check = validateLocationDraft(draft);
     if (!check.ok) return check;
 
-    const projectData: Omit<ProjectSite, 'id'> = {
+    const locationData: Omit<ObservationLocation, 'id'> = {
       code: draft.code.trim().toUpperCase(),
-      name: draft.name.trim(),
       location: draft.location.trim(),
-      defaultSiteArea: draft.defaultSiteArea.trim(),
+      subLocation: draft.subLocation.trim(),
+      unit: draft.unit.trim(),
+      stage: draft.stage.trim(),
       leadSupervisor: draft.leadSupervisor.trim(),
       referenceLat: Number(draft.referenceLat),
       referenceLng: Number(draft.referenceLng),
     };
 
     try {
-      await updateLiveProject(currentUser, projectId, projectData);
+      await updateLiveLocation(currentUser, locationId, locationData);
       return { ok: true };
     } catch (err) {
       return {
         ok: false,
-        error: err instanceof Error ? err.message : 'Unable to update project.',
+        error: err instanceof Error ? err.message : 'Unable to update location.',
       };
     }
   };
 
-  const handleDeleteProject = async (
-    project: ProjectSite
+  const handleDeleteLocation = async (
+    loc: ObservationLocation
   ): Promise<{ ok: boolean; error?: string }> => {
     if (!currentUser || currentUser.role !== 'admin') {
       return { ok: false, error: 'Administrator access required.' };
     }
     try {
-      await deleteLiveProject(currentUser, project);
+      await deleteLiveLocation(currentUser, loc);
       return { ok: true };
     } catch (err) {
       return {
         ok: false,
-        error: err instanceof Error ? err.message : 'Unable to delete project.',
+        error: err instanceof Error ? err.message : 'Unable to delete location.',
+      };
+    }
+  };
+
+  const handleCreateTrainingModule = async (
+    draft: TrainingModuleDraft
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (!currentUser || currentUser.role !== 'admin') {
+      return { ok: false, error: 'Administrator access required.' };
+    }
+    const check = validateTrainingModuleDraft(draft);
+    if (!check.ok) return check;
+
+    try {
+      await createLiveTrainingModule(currentUser, draft);
+      return { ok: true };
+    } catch (err) {
+      return {
+        ok: false,
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Unable to upload safety training module.',
+      };
+    }
+  };
+
+  const handleUpdateTrainingModule = async (
+    moduleId: string,
+    draft: TrainingModuleDraft
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (!currentUser || currentUser.role !== 'admin') {
+      return { ok: false, error: 'Administrator access required.' };
+    }
+    const check = validateTrainingModuleDraft(draft);
+    if (!check.ok) return check;
+
+    try {
+      await updateLiveTrainingModule(currentUser, moduleId, draft, true);
+      return { ok: true };
+    } catch (err) {
+      return {
+        ok: false,
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Unable to update safety training module.',
+      };
+    }
+  };
+
+  const handleDeleteTrainingModule = async (
+    mod: TrainingModule
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (!currentUser || currentUser.role !== 'admin') {
+      return { ok: false, error: 'Administrator access required.' };
+    }
+    try {
+      await deleteLiveTrainingModule(currentUser, mod);
+      return { ok: true };
+    } catch (err) {
+      return {
+        ok: false,
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Unable to delete safety training module.',
       };
     }
   };
@@ -467,11 +612,9 @@ export default function App() {
     if (!currentUser || currentUser.role !== 'admin') {
       return { ok: false, error: 'Administrator access required.' };
     }
-    const proj = projects.find((p) => p.id === updates.assignedProjectId);
-    const projectName = proj ? proj.name : 'Unassigned';
 
     try {
-      await updateLiveEmployeeAssignment(currentUser, targetUser, updates, projectName);
+      await updateLiveEmployeeAssignment(currentUser, targetUser, updates);
       if (targetUser.id === currentUser.id) {
         setCurrentUser((prev) =>
           prev
@@ -480,9 +623,19 @@ export default function App() {
                 fullName: updates.fullName.trim(),
                 employeeId: updates.employeeId.trim().toUpperCase(),
                 jobTitle: updates.jobTitle.trim(),
+                department: updates.department.trim(),
                 certificationCode: updates.certificationCode.trim(),
-                assignedProjectId: updates.assignedProjectId || 'unassigned',
-                assignedSiteArea: updates.assignedSiteArea.trim(),
+                assignedLocationId: updates.assignedLocationId || 'unassigned',
+                assignedLocation: updates.assignedLocation.trim(),
+                assignedSubLocation: updates.assignedSubLocation.trim(),
+                assignedUnit: updates.assignedUnit.trim(),
+                assignedStage: updates.assignedStage.trim(),
+                assignedSiteArea: formatLocationHierarchy({
+                  location: updates.assignedLocation,
+                  subLocation: updates.assignedSubLocation,
+                  unit: updates.assignedUnit,
+                  stage: updates.assignedStage,
+                }),
                 shiftWindow: updates.shiftWindow.trim(),
                 role: updates.role,
               }
@@ -493,7 +646,7 @@ export default function App() {
     } catch (err) {
       return {
         ok: false,
-        error: err instanceof Error ? err.message : 'Unable to update employee.',
+        error: err instanceof Error ? err.message : 'Unable to update member.',
       };
     }
   };
@@ -510,7 +663,7 @@ export default function App() {
     } catch (err) {
       return {
         ok: false,
-        error: err instanceof Error ? err.message : 'Unable to delete employee.',
+        error: err instanceof Error ? err.message : 'Unable to delete member.',
       };
     }
   };
@@ -518,8 +671,11 @@ export default function App() {
   const handleUpdateAttendanceRecord = async (
     record: AttendanceRecord,
     updates: {
-      projectId: string;
-      projectName: string;
+      locationId: string;
+      locationName: string;
+      subLocation: string;
+      unit: string;
+      stage: string;
       status: 'on_duty' | 'shift_completed';
     }
   ): Promise<{ ok: boolean; error?: string }> => {
@@ -532,7 +688,10 @@ export default function App() {
     } catch (err) {
       return {
         ok: false,
-        error: err instanceof Error ? err.message : 'Unable to update attendance record.',
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Unable to update attendance record.',
       };
     }
   };
@@ -549,7 +708,10 @@ export default function App() {
     } catch (err) {
       return {
         ok: false,
-        error: err instanceof Error ? err.message : 'Unable to delete attendance record.',
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Unable to delete attendance record.',
       };
     }
   };
@@ -566,13 +728,34 @@ export default function App() {
     const clean = {
       fullName: draft.fullName.trim(),
       jobTitle: draft.jobTitle.trim(),
+      department: draft.department.trim(),
+      shiftWindow: draft.shiftWindow.trim(),
       certificationCode: draft.certificationCode.trim(),
       phone: draft.phone.trim(),
+      assignedLocationId: draft.assignedLocationId || 'unassigned',
+      assignedLocation: draft.assignedLocation.trim(),
+      assignedSubLocation: draft.assignedSubLocation.trim(),
+      assignedUnit: draft.assignedUnit.trim(),
+      assignedStage: draft.assignedStage.trim(),
     };
 
     try {
       await updateLiveOwnProfile(currentUser, clean);
-      setCurrentUser((prev) => (prev ? { ...prev, ...clean } : null));
+      setCurrentUser((prev) =>
+        prev
+          ? {
+              ...prev,
+              ...clean,
+              assignedSiteArea: formatLocationHierarchy({
+                location: clean.assignedLocation,
+                subLocation: clean.assignedSubLocation,
+                unit: clean.assignedUnit,
+                stage: clean.assignedStage,
+              }),
+              profileCompleted: true,
+            }
+          : null
+      );
       return { ok: true };
     } catch (err) {
       return {
@@ -604,11 +787,26 @@ export default function App() {
     );
   }
 
+  // New non-admin member onboarding flow: capture job details + allotted observation location
+  if (!currentUser.profileCompleted && currentUser.role !== 'admin') {
+    return (
+      <>
+        <MemberOnboardingScreen
+          user={currentUser}
+          locations={locations}
+          onComplete={handleCompleteOnboarding}
+          onLogout={handleLogout}
+        />
+        <OfflineIndicator />
+      </>
+    );
+  }
+
   const activeUsers = users.length > 0 ? users : [currentUser];
-  const assignedProject =
-    projects.find((p) => p.id === currentUser.assignedProjectId) ??
-    projects[0] ??
-    UNASSIGNED_PROJECT;
+  const assignedLocation =
+    locations.find((loc) => loc.id === currentUser.assignedLocationId) ??
+    locations[0] ??
+    UNASSIGNED_LOCATION;
 
   const todayRecord = getTodayAttendanceForEmployee(
     attendanceRecords,
@@ -625,11 +823,48 @@ export default function App() {
 
   const adminMetrics = computeAdminMetrics(
     activeUsers,
-    projects,
+    locations,
+    trainingModules,
     attendanceRecords,
     reports,
     todayDateKey
   );
+
+  // Separate Standalone Admin Panel (completely decoupled from the Field AppShell)
+  if (canAccessAdminPanel(currentUser.role) && viewMode === 'admin') {
+    return (
+      <>
+        <AdminPanel
+          currentAdmin={currentUser}
+          metrics={adminMetrics}
+          users={activeUsers}
+          locations={locations}
+          trainingModules={trainingModules}
+          attendanceRecords={attendanceRecords}
+          reports={reports}
+          auditLog={auditLog}
+          todayDateKey={todayDateKey}
+          initialSection={adminInitialSection}
+          onSwitchToFieldApp={handleSwitchToFieldApp}
+          onLogout={handleLogout}
+          onCreateLocation={handleCreateLocation}
+          onUpdateLocation={handleUpdateLocation}
+          onDeleteLocation={handleDeleteLocation}
+          onCreateTrainingModule={handleCreateTrainingModule}
+          onUpdateTrainingModule={handleUpdateTrainingModule}
+          onDeleteTrainingModule={handleDeleteTrainingModule}
+          onUpdateEmployee={handleUpdateEmployee}
+          onDeleteEmployee={handleDeleteEmployee}
+          onUpdateAttendance={handleUpdateAttendanceRecord}
+          onDeleteAttendance={handleDeleteAttendanceRecord}
+          onReviewReport={handleReviewReport}
+          onUpdateReport={handleUpdateReport}
+          onDeleteReport={handleDeleteReport}
+        />
+        <OfflineIndicator />
+      </>
+    );
+  }
 
   const dynamicHeaderTitle =
     activeScreen === 'attendance'
@@ -646,6 +881,9 @@ export default function App() {
       activeScreen={activeScreen}
       headerTitle={dynamicHeaderTitle}
       onNavigate={handleNavigate}
+      onOpenAdminPanel={
+        canAccessAdminPanel(currentUser.role) ? handleOpenAdminPanel : undefined
+      }
       onLogout={handleLogout}
       pendingReportsCount={adminMetrics.pendingSafetyReports}
       recentReports={reports}
@@ -653,24 +891,26 @@ export default function App() {
       {activeScreen === 'home' && (
         <HomeDashboard
           user={currentUser}
-          assignedProject={assignedProject}
-          hasProjects={projects.length > 0}
+          assignedLocation={assignedLocation}
+          hasLocations={locations.length > 0}
+          trainingCount={trainingModules.length}
           todayRecord={todayRecord}
           todayReports={todayReports}
           todayDateKey={todayDateKey}
           onNavigate={handleNavigate}
           onOpenReport={handleOpenReportPreset}
+          onOpenAdminPanel={handleOpenAdminPanel}
         />
       )}
 
       {activeScreen === 'attendance' && (
         <AttendanceScreen
           user={currentUser}
-          assignedProject={assignedProject}
-          hasProjects={projects.length > 0}
+          assignedLocation={assignedLocation}
+          hasLocations={locations.length > 0}
           todayRecord={todayRecord}
           onRecordAttendance={handleRecordAttendance}
-          onNavigateAdmin={() => handleNavigate('admin')}
+          onOpenAdminPanel={() => handleOpenAdminPanel('locations')}
           onModeChange={setAttendanceMode}
         />
       )}
@@ -678,35 +918,44 @@ export default function App() {
       {activeScreen === 'report' && (
         <DailySafetyReportScreen
           user={currentUser}
-          projects={projects}
+          locations={locations}
           reports={reports}
           preset={reportPreset}
           onSubmitReport={handleSubmitSafetyReport}
-          onNavigateAdmin={() => handleNavigate('admin')}
+          onOpenAdminPanel={() => handleOpenAdminPanel('locations')}
         />
       )}
 
       {activeScreen === 'dashboard' && (
         <ReportsAnalyticsScreen
           user={currentUser}
-          projects={projects}
+          locations={locations}
           reports={reports}
           attendanceRecords={
             currentUser.role === 'admin' ? attendanceRecords : userAttendanceHistory
           }
           onNavigate={handleNavigate}
+          onOpenAdminPanel={handleOpenAdminPanel}
         />
       )}
 
-      {activeScreen === 'library' && <SafetyLibraryScreen />}
+      {activeScreen === 'library' && (
+        <SafetyLibraryScreen
+          trainingModules={trainingModules}
+          isAdmin={canAccessAdminPanel(currentUser.role)}
+          onOpenAdminTraining={() => handleOpenAdminPanel('training')}
+        />
+      )}
 
       {activeScreen === 'history' && (
         <div className="p-3.5 sm:p-5 lg:p-6">
           <AttendanceHistoryScreen
             currentUser={currentUser}
             allUsers={activeUsers}
-            projects={projects}
-            records={currentUser.role === 'admin' ? attendanceRecords : userAttendanceHistory}
+            locations={locations}
+            records={
+              currentUser.role === 'admin' ? attendanceRecords : userAttendanceHistory
+            }
             onGoToAttendance={() => handleNavigate('attendance')}
           />
         </div>
@@ -715,38 +964,14 @@ export default function App() {
       {activeScreen === 'profile' && (
         <ProfileScreen
           user={currentUser}
-          assignedProject={assignedProject}
+          locations={locations}
           auditEntries={auditLog}
           onUpdateProfile={handleUpdateOwnProfile}
-          onNavigate={handleNavigate}
+          onOpenAdminPanel={handleOpenAdminPanel}
           onLogout={handleLogout}
         />
       )}
 
-      {activeScreen === 'admin' && currentUser.role === 'admin' && (
-        <div className="p-3.5 sm:p-5 lg:p-6">
-          <AdminDashboardScreen
-            currentAdminId={currentUser.id}
-            metrics={adminMetrics}
-            users={activeUsers}
-            projects={projects}
-            attendanceRecords={attendanceRecords}
-            reports={reports}
-            auditLog={auditLog}
-            todayDateKey={todayDateKey}
-            onReviewReport={handleReviewReport}
-            onUpdateReport={handleUpdateReport}
-            onDeleteReport={handleDeleteReport}
-            onCreateProject={handleCreateProject}
-            onUpdateProject={handleUpdateProject}
-            onDeleteProject={handleDeleteProject}
-            onUpdateEmployee={handleUpdateEmployee}
-            onDeleteEmployee={handleDeleteEmployee}
-            onUpdateAttendance={handleUpdateAttendanceRecord}
-            onDeleteAttendance={handleDeleteAttendanceRecord}
-          />
-        </div>
-      )}
       <OfflineIndicator />
     </AppShell>
   );

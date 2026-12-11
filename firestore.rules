@@ -74,6 +74,83 @@ service cloud.firestore {
     // =========================================================================
     // Entity Validation Blueprints (Anti-Update-Gap)
     // =========================================================================
+    function isValidObservationLocation(data) {
+      return data.keys().hasAll([
+          'code', 'location', 'subLocation', 'unit', 'stage',
+          'leadSupervisor', 'referenceLat', 'referenceLng', 'isActive', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'code', 'location', 'subLocation', 'unit', 'stage',
+          'leadSupervisor', 'referenceLat', 'referenceLng', 'isActive', 'createdAt'
+        ]) &&
+        data.code is string && data.code.size() >= 2 && data.code.size() <= 24 && data.code.matches('^[A-Z0-9-]+$') &&
+        data.location is string && data.location.size() >= 2 && data.location.size() <= 120 &&
+        data.subLocation is string && data.subLocation.size() >= 2 && data.subLocation.size() <= 120 &&
+        data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 60 &&
+        data.stage is string && data.stage.size() >= 1 && data.stage.size() <= 60 &&
+        data.leadSupervisor is string && data.leadSupervisor.size() >= 2 && data.leadSupervisor.size() <= 100 &&
+        data.referenceLat is number && data.referenceLat >= -90 && data.referenceLat <= 90 &&
+        data.referenceLng is number && data.referenceLng >= -180 && data.referenceLng <= 180 &&
+        data.isActive is bool &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidTrainingCategory(cat) {
+      return cat is string && cat in [
+        'Safety Induction',
+        'Permit-to-Work & LOTO',
+        'Work at Height',
+        'Electrical Safety',
+        'Fire & Emergency',
+        'PPE & Ergonomics',
+        'Material Handling',
+        'Boiler & Turbine Safety',
+        'Other'
+      ];
+    }
+
+    function isValidTrainingMime(mime) {
+      return mime is string && mime in [
+        'application/pdf',
+        'image/png',
+        'image/jpeg',
+        'image/webp',
+        'text/plain',
+        'text/csv'
+      ];
+    }
+
+    function isValidTrainingModule(data) {
+      return data.keys().hasAll([
+          'title', 'category', 'summary', 'content',
+          'targetLocation', 'targetUnit', 'targetStage', 'durationMinutes',
+          'uploadedByUid', 'uploadedByName', 'isActive', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'title', 'category', 'summary', 'content',
+          'targetLocation', 'targetUnit', 'targetStage', 'durationMinutes',
+          'resourceUrl', 'fileName', 'fileMimeType', 'fileDataUrl',
+          'uploadedByUid', 'uploadedByName', 'isActive', 'createdAt', 'updatedAt'
+        ]) &&
+        data.title is string && data.title.size() >= 3 && data.title.size() <= 140 &&
+        isValidTrainingCategory(data.category) &&
+        data.summary is string && data.summary.size() >= 5 && data.summary.size() <= 400 &&
+        data.content is string && data.content.size() >= 10 && data.content.size() <= 8000 &&
+        data.targetLocation is string && data.targetLocation.size() >= 2 && data.targetLocation.size() <= 120 &&
+        data.targetUnit is string && data.targetUnit.size() >= 1 && data.targetUnit.size() <= 60 &&
+        data.targetStage is string && data.targetStage.size() >= 1 && data.targetStage.size() <= 60 &&
+        data.durationMinutes is number && data.durationMinutes >= 1 && data.durationMinutes <= 480 &&
+        (!('resourceUrl' in data) || (data.resourceUrl is string && data.resourceUrl.size() <= 500 && (data.resourceUrl == '' || data.resourceUrl.matches('^https?://.+')))) &&
+        (!('fileName' in data) || (data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 160)) &&
+        (!('fileMimeType' in data) || isValidTrainingMime(data.fileMimeType)) &&
+        (!('fileDataUrl' in data) || (data.fileDataUrl is string && data.fileDataUrl.size() <= 450000)) &&
+        isValidId(data.uploadedByUid) &&
+        data.uploadedByName is string && data.uploadedByName.size() >= 2 && data.uploadedByName.size() <= 100 &&
+        data.isActive is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     function isValidProject(data) {
       return data.keys().hasAll([
           'code', 'name', 'location', 'defaultSiteArea', 'leadSupervisor',
@@ -97,24 +174,32 @@ service cloud.firestore {
     function isValidUserProfile(data, expectedUid) {
       return data.keys().hasAll([
           'uid', 'employeeId', 'fullName', 'role', 'jobTitle',
-          'assignedProjectId', 'assignedSiteArea', 'shiftWindow',
-          'certificationCode', 'avatarUrl', 'createdAt', 'updatedAt'
+          'shiftWindow', 'certificationCode', 'avatarUrl', 'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'uid', 'employeeId', 'fullName', 'role', 'jobTitle',
-          'assignedProjectId', 'assignedSiteArea', 'shiftWindow',
-          'certificationCode', 'avatarUrl', 'createdAt', 'updatedAt'
+          'uid', 'employeeId', 'fullName', 'role', 'jobTitle', 'department',
+          'assignedLocationId', 'assignedLocation', 'assignedSubLocation',
+          'assignedUnit', 'assignedStage', 'assignedProjectId', 'assignedSiteArea',
+          'shiftWindow', 'certificationCode', 'avatarUrl', 'profileCompleted',
+          'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.uid) && data.uid == expectedUid &&
         isValidEmployeeId(data.employeeId) &&
         data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 100 &&
         data.role is string && data.role in ['steward', 'admin'] &&
         data.jobTitle is string && data.jobTitle.size() >= 2 && data.jobTitle.size() <= 100 &&
-        isValidId(data.assignedProjectId) &&
-        data.assignedSiteArea is string && data.assignedSiteArea.size() >= 2 && data.assignedSiteArea.size() <= 120 &&
+        (!('department' in data) || (data.department is string && data.department.size() >= 2 && data.department.size() <= 100)) &&
+        (!('assignedLocationId' in data) || isValidId(data.assignedLocationId)) &&
+        (!('assignedLocation' in data) || (data.assignedLocation is string && data.assignedLocation.size() >= 2 && data.assignedLocation.size() <= 120)) &&
+        (!('assignedSubLocation' in data) || (data.assignedSubLocation is string && data.assignedSubLocation.size() >= 2 && data.assignedSubLocation.size() <= 120)) &&
+        (!('assignedUnit' in data) || (data.assignedUnit is string && data.assignedUnit.size() >= 1 && data.assignedUnit.size() <= 60)) &&
+        (!('assignedStage' in data) || (data.assignedStage is string && data.assignedStage.size() >= 1 && data.assignedStage.size() <= 60)) &&
+        (!('assignedProjectId' in data) || isValidId(data.assignedProjectId)) &&
+        (!('assignedSiteArea' in data) || (data.assignedSiteArea is string && data.assignedSiteArea.size() >= 2 && data.assignedSiteArea.size() <= 120)) &&
         data.shiftWindow is string && data.shiftWindow.size() >= 2 && data.shiftWindow.size() <= 80 &&
         data.certificationCode is string && data.certificationCode.size() >= 2 && data.certificationCode.size() <= 120 &&
         data.avatarUrl is string && data.avatarUrl.size() >= 1 && data.avatarUrl.size() <= 500 &&
+        (!('profileCompleted' in data) || data.profileCompleted is bool) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -138,18 +223,25 @@ service cloud.firestore {
 
     function isValidAttendanceRecord(data, requireCheckOut) {
       return data.keys().hasAll([
-          'uid', 'employeeId', 'employeeName', 'projectId', 'projectName',
+          'uid', 'employeeId', 'employeeName',
           'dateKey', 'status', 'checkIn', 'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'uid', 'employeeId', 'employeeName', 'projectId', 'projectName',
+          'uid', 'employeeId', 'employeeName',
+          'locationId', 'locationName', 'subLocation', 'unit', 'stage',
+          'projectId', 'projectName',
           'dateKey', 'status', 'checkIn', 'checkOut', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.uid) &&
         isValidEmployeeId(data.employeeId) &&
         data.employeeName is string && data.employeeName.size() >= 2 && data.employeeName.size() <= 100 &&
-        isValidId(data.projectId) &&
-        data.projectName is string && data.projectName.size() >= 2 && data.projectName.size() <= 120 &&
+        (!('locationId' in data) || isValidId(data.locationId)) &&
+        (!('locationName' in data) || (data.locationName is string && data.locationName.size() >= 2 && data.locationName.size() <= 120)) &&
+        (!('subLocation' in data) || (data.subLocation is string && data.subLocation.size() >= 2 && data.subLocation.size() <= 120)) &&
+        (!('unit' in data) || (data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 60)) &&
+        (!('stage' in data) || (data.stage is string && data.stage.size() >= 1 && data.stage.size() <= 60)) &&
+        (!('projectId' in data) || isValidId(data.projectId)) &&
+        (!('projectName' in data) || (data.projectName is string && data.projectName.size() >= 2 && data.projectName.size() <= 120)) &&
         isValidDateKey(data.dateKey) &&
         data.status is string && data.status in ['on_duty', 'shift_completed'] &&
         isValidAttendancePunch(data.checkIn) &&
@@ -178,22 +270,29 @@ service cloud.firestore {
 
     function isValidSafetyReport(data) {
       return data.keys().hasAll([
-          'uid', 'employeeId', 'employeeName', 'category', 'projectId',
-          'projectName', 'siteArea', 'description', 'correctiveAction',
+          'uid', 'employeeId', 'employeeName', 'category',
+          'description', 'correctiveAction',
           'dateKey', 'status', 'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'uid', 'employeeId', 'employeeName', 'category', 'projectId',
-          'projectName', 'siteArea', 'description', 'correctiveAction',
+          'uid', 'employeeId', 'employeeName', 'category',
+          'locationId', 'locationName', 'subLocation', 'unit', 'stage',
+          'projectId', 'projectName', 'siteArea',
+          'description', 'correctiveAction',
           'photoUrl', 'dateKey', 'status', 'reviewedBy', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.uid) &&
         isValidEmployeeId(data.employeeId) &&
         data.employeeName is string && data.employeeName.size() >= 2 && data.employeeName.size() <= 100 &&
         isValidSafetyCategory(data.category) &&
-        isValidId(data.projectId) &&
-        data.projectName is string && data.projectName.size() >= 2 && data.projectName.size() <= 120 &&
-        data.siteArea is string && data.siteArea.size() >= 2 && data.siteArea.size() <= 120 &&
+        (!('locationId' in data) || isValidId(data.locationId)) &&
+        (!('locationName' in data) || (data.locationName is string && data.locationName.size() >= 2 && data.locationName.size() <= 120)) &&
+        (!('subLocation' in data) || (data.subLocation is string && data.subLocation.size() >= 2 && data.subLocation.size() <= 120)) &&
+        (!('unit' in data) || (data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 60)) &&
+        (!('stage' in data) || (data.stage is string && data.stage.size() >= 1 && data.stage.size() <= 60)) &&
+        (!('projectId' in data) || isValidId(data.projectId)) &&
+        (!('projectName' in data) || (data.projectName is string && data.projectName.size() >= 2 && data.projectName.size() <= 120)) &&
+        (!('siteArea' in data) || (data.siteArea is string && data.siteArea.size() >= 2 && data.siteArea.size() <= 120)) &&
         data.description is string && data.description.size() >= 10 && data.description.size() <= 2000 &&
         data.correctiveAction is string && data.correctiveAction.size() >= 5 && data.correctiveAction.size() <= 2000 &&
         (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 45000)) &&
@@ -226,6 +325,44 @@ service cloud.firestore {
     // =========================================================================
     // Collection Rules
     // =========================================================================
+
+    match /locations/{locationId} {
+      allow get: if isVerifiedUser() && isValidId(locationId);
+      allow list: if isVerifiedUser() && (resource.data.isActive == true || isAdmin());
+      allow create: if isAdmin() && isValidId(locationId) &&
+        isValidObservationLocation(incoming()) &&
+        incoming().createdAt == request.time;
+      allow update: if isAdmin() && isValidId(locationId) &&
+        isValidObservationLocation(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'code', 'location', 'subLocation', 'unit', 'stage',
+          'leadSupervisor', 'referenceLat', 'referenceLng', 'isActive'
+        ]);
+      allow delete: if isAdmin() && isValidId(locationId);
+    }
+
+    match /training_modules/{moduleId} {
+      allow get: if isVerifiedUser() && isValidId(moduleId) && (existing().isActive == true || isAdmin());
+      allow list: if isVerifiedUser() && (resource.data.isActive == true || isAdmin());
+      allow create: if isAdmin() && isValidId(moduleId) &&
+        isValidTrainingModule(incoming()) &&
+        incoming().uploadedByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(moduleId) &&
+        isValidTrainingModule(incoming()) &&
+        incoming().uploadedByUid == existing().uploadedByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'category', 'summary', 'content',
+          'targetLocation', 'targetUnit', 'targetStage', 'durationMinutes',
+          'resourceUrl', 'fileName', 'fileMimeType', 'fileDataUrl',
+          'uploadedByName', 'isActive', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(moduleId);
+    }
 
     match /projects/{projectId} {
       allow get: if isVerifiedUser() && isValidId(projectId);
@@ -265,8 +402,9 @@ service cloud.firestore {
           isAdmin()
         ) &&
         (
-          incoming().assignedProjectId == 'unassigned' ||
-          exists(/databases/$(database)/documents/projects/$(incoming().assignedProjectId))
+          !('assignedLocationId' in incoming()) ||
+          incoming().assignedLocationId == 'unassigned' ||
+          exists(/databases/$(database)/documents/locations/$(incoming().assignedLocationId))
         );
       allow update: if isVerifiedUser() && isValidId(uid) &&
         isValidUserProfile(incoming(), uid) &&
@@ -277,18 +415,25 @@ service cloud.firestore {
           (
             isAdmin() &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'employeeId', 'fullName', 'role', 'jobTitle', 'assignedProjectId',
-              'assignedSiteArea', 'shiftWindow', 'certificationCode', 'avatarUrl', 'updatedAt'
+              'employeeId', 'fullName', 'role', 'jobTitle', 'department',
+              'assignedLocationId', 'assignedLocation', 'assignedSubLocation',
+              'assignedUnit', 'assignedStage', 'assignedProjectId', 'assignedSiteArea',
+              'shiftWindow', 'certificationCode', 'avatarUrl', 'profileCompleted', 'updatedAt'
             ])
           ) ||
           (
             isOwner(uid) &&
             incoming().role == existing().role &&
-            incoming().employeeId == existing().employeeId &&
-            incoming().assignedProjectId == existing().assignedProjectId &&
+            (
+              !('assignedLocationId' in incoming()) ||
+              incoming().assignedLocationId == 'unassigned' ||
+              exists(/databases/$(database)/documents/locations/$(incoming().assignedLocationId))
+            ) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'fullName', 'jobTitle', 'assignedSiteArea', 'shiftWindow',
-              'certificationCode', 'avatarUrl', 'updatedAt'
+              'employeeId', 'fullName', 'jobTitle', 'department',
+              'assignedLocationId', 'assignedLocation', 'assignedSubLocation',
+              'assignedUnit', 'assignedStage', 'assignedSiteArea',
+              'shiftWindow', 'certificationCode', 'avatarUrl', 'profileCompleted', 'updatedAt'
             ])
           )
         );
@@ -326,9 +471,14 @@ service cloud.firestore {
         isValidAttendanceRecord(incoming(), false) &&
         incoming().uid == request.auth.uid &&
         attendanceId == request.auth.uid + '_' + incoming().dateKey &&
+        ('locationId' in incoming()) &&
+        ('locationName' in incoming()) &&
+        ('subLocation' in incoming()) &&
+        ('unit' in incoming()) &&
+        ('stage' in incoming()) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
-        exists(/databases/$(database)/documents/projects/$(incoming().projectId));
+        exists(/databases/$(database)/documents/locations/$(incoming().locationId));
 
       // Action: Attendance OUT (Steward locks terminal state 'shift_completed') or Admin full edit
       allow update: if isVerifiedUser() && isValidId(attendanceId) &&
@@ -340,7 +490,6 @@ service cloud.firestore {
         (
           (
             isValidAttendanceRecord(incoming(), true) &&
-            incoming().projectId == existing().projectId &&
             incoming().checkIn == existing().checkIn &&
             existing().uid == request.auth.uid &&
             existing().status == 'on_duty' &&
@@ -351,6 +500,7 @@ service cloud.firestore {
             isAdmin() &&
             isValidAttendanceRecord(incoming(), incoming().status == 'shift_completed') &&
             incoming().diff(existing()).affectedKeys().hasOnly([
+              'locationId', 'locationName', 'subLocation', 'unit', 'stage',
               'projectId', 'projectName', 'employeeName', 'checkIn', 'checkOut', 'status', 'updatedAt'
             ])
           )
@@ -370,9 +520,14 @@ service cloud.firestore {
         incoming().uid == request.auth.uid &&
         incoming().status == 'pending' &&
         !('reviewedBy' in incoming()) &&
+        ('locationId' in incoming()) &&
+        ('locationName' in incoming()) &&
+        ('subLocation' in incoming()) &&
+        ('unit' in incoming()) &&
+        ('stage' in incoming()) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
-        exists(/databases/$(database)/documents/projects/$(incoming().projectId));
+        exists(/databases/$(database)/documents/locations/$(incoming().locationId));
 
       allow update: if isVerifiedUser() && isValidId(reportId) &&
         isValidSafetyReport(incoming()) &&
@@ -383,7 +538,8 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly([
-          'category', 'projectId', 'projectName', 'siteArea', 'description',
+          'category', 'locationId', 'locationName', 'subLocation', 'unit', 'stage',
+          'projectId', 'projectName', 'siteArea', 'description',
           'correctiveAction', 'photoUrl', 'status', 'reviewedBy', 'updatedAt'
         ]);
 

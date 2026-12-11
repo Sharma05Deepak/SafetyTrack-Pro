@@ -1,53 +1,49 @@
 import {
+  ALLOWED_TRAINING_MIME_TYPES,
   SAFETY_REPORT_CATEGORIES,
+  TRAINING_MODULE_CATEGORIES,
   type AdminMetrics,
-  type AppScreen,
   type AttendanceRecord,
   type GpsFix,
-  type ProjectSite,
+  type MemberOnboardingDraft,
+  type ObservationLocation,
   type SafetyReport,
   type SafetyReportCategory,
   type SafetyReportDraft,
+  type TrainingModule,
+  type TrainingModuleCategory,
+  type TrainingModuleDraft,
   type UserAccount,
   type UserRole,
 } from '../types/safety';
+
+export const MAX_TRAINING_FILE_DATA_URL_CHARS = 445000;
 
 export interface ValidationResult {
   ok: boolean;
   error?: string;
 }
 
-export function authenticateDemoUser(
-  employeeIdInput: string,
-  passwordInput: string,
-  users: UserAccount[]
-): { ok: true; user: UserAccount } | { ok: false; error: string } {
-  const normalizedId = employeeIdInput.trim().toUpperCase();
-  const password = passwordInput.trim();
-
-  if (!normalizedId) {
-    return { ok: false, error: 'Enter your Employee ID to continue.' };
-  }
-  if (!password) {
-    return { ok: false, error: 'Enter your password to continue.' };
-  }
-
-  const matched = users.find((u) => u.employeeId.toUpperCase() === normalizedId);
-  if (!matched || matched.password !== password) {
-    return {
-      ok: false,
-      error: 'Invalid Employee ID or password. Use a demo account listed below.',
-    };
-  }
-
-  return { ok: true, user: matched };
+export function canAccessAdminPanel(role: UserRole): boolean {
+  return role === 'admin';
 }
 
-export function canAccessScreen(role: UserRole, screen: AppScreen): boolean {
-  if (screen === 'admin') {
-    return role === 'admin';
-  }
-  return true;
+export function formatLocationHierarchy(loc: {
+  location?: string;
+  locationName?: string;
+  subLocation?: string;
+  unit?: string;
+  stage?: string;
+}): string {
+  const parts = [
+    loc.location || loc.locationName,
+    loc.subLocation,
+    loc.unit,
+    loc.stage,
+  ]
+    .map((p) => (p ?? '').trim())
+    .filter((p) => p.length > 0 && p.toLowerCase() !== 'unassigned');
+  return parts.length > 0 ? parts.join(' · ') : 'NTPC Barauni Plant';
 }
 
 export function getTodayAttendanceForEmployee(
@@ -164,11 +160,20 @@ export function validateSafetyReportDraft(draft: SafetyReportDraft): ValidationR
   ) {
     return { ok: false, error: 'Select a valid Daily Safety Report category.' };
   }
-  if (!draft.projectId.trim()) {
-    return { ok: false, error: 'Select a project for this safety report.' };
+  if (!draft.locationId.trim()) {
+    return { ok: false, error: 'Select an observation location for this safety report.' };
   }
-  if (!draft.siteArea.trim()) {
-    return { ok: false, error: 'Specify the site or work zone location.' };
+  if (draft.locationName.trim().length < 2) {
+    return { ok: false, error: 'Location is required.' };
+  }
+  if (draft.subLocation.trim().length < 2) {
+    return { ok: false, error: 'Sub location is required.' };
+  }
+  if (draft.unit.trim().length < 1) {
+    return { ok: false, error: 'Unit is required.' };
+  }
+  if (draft.stage.trim().length < 1) {
+    return { ok: false, error: 'Stage is required.' };
   }
   if (draft.description.trim().length < 10) {
     return {
@@ -185,15 +190,223 @@ export function validateSafetyReportDraft(draft: SafetyReportDraft): ValidationR
   return { ok: true };
 }
 
+export interface NewLocationDraft {
+  code: string;
+  location: string;
+  subLocation: string;
+  unit: string;
+  stage: string;
+  leadSupervisor: string;
+  referenceLat: string;
+  referenceLng: string;
+}
+
+export function validateLocationDraft(draft: NewLocationDraft): ValidationResult {
+  const code = draft.code.trim().toUpperCase();
+  if (!/^[A-Z0-9-]{2,24}$/.test(code)) {
+    return {
+      ok: false,
+      error: 'Location code must be 2–24 uppercase letters, numbers, or hyphens (e.g. BLR-U6-S2).',
+    };
+  }
+  if (draft.location.trim().length < 2 || draft.location.trim().length > 120) {
+    return { ok: false, error: 'Location name must be between 2 and 120 characters.' };
+  }
+  if (draft.subLocation.trim().length < 2 || draft.subLocation.trim().length > 120) {
+    return { ok: false, error: 'Sub location must be between 2 and 120 characters.' };
+  }
+  if (draft.unit.trim().length < 1 || draft.unit.trim().length > 60) {
+    return { ok: false, error: 'Unit is required (e.g. Unit 6, Unit 7, Common).' };
+  }
+  if (draft.stage.trim().length < 1 || draft.stage.trim().length > 60) {
+    return { ok: false, error: 'Stage is required (e.g. Stage I, Stage II).' };
+  }
+  if (draft.leadSupervisor.trim().length < 2 || draft.leadSupervisor.trim().length > 100) {
+    return { ok: false, error: 'Lead HSE supervisor name is required.' };
+  }
+  const lat = Number(draft.referenceLat);
+  const lng = Number(draft.referenceLng);
+  if (!Number.isFinite(lat) || lat < -90 || lat > 90) {
+    return { ok: false, error: 'Reference latitude must be between -90 and 90.' };
+  }
+  if (!Number.isFinite(lng) || lng < -180 || lng > 180) {
+    return { ok: false, error: 'Reference longitude must be between -180 and 180.' };
+  }
+  return { ok: true };
+}
+
+export function validateMemberOnboardingDraft(
+  draft: MemberOnboardingDraft
+): ValidationResult {
+  if (draft.fullName.trim().length < 2 || draft.fullName.trim().length > 100) {
+    return { ok: false, error: 'Enter your full name (2–100 characters).' };
+  }
+  const empId = draft.employeeId.trim().toUpperCase();
+  if (!/^[A-Z0-9-]{3,32}$/.test(empId)) {
+    return {
+      ok: false,
+      error: 'Employee ID must be 3–32 uppercase letters, numbers, or hyphens (e.g. NTPC-2041).',
+    };
+  }
+  if (draft.jobTitle.trim().length < 2 || draft.jobTitle.trim().length > 100) {
+    return { ok: false, error: 'Enter your job title / designation.' };
+  }
+  if (draft.department.trim().length < 2 || draft.department.trim().length > 100) {
+    return { ok: false, error: 'Enter your department (e.g. Boiler Operations, Safety/HSE).' };
+  }
+  if (draft.shiftWindow.trim().length < 2 || draft.shiftWindow.trim().length > 80) {
+    return { ok: false, error: 'Select or enter your duty shift window.' };
+  }
+  if (draft.certificationCode.trim().length < 2 || draft.certificationCode.trim().length > 120) {
+    return { ok: false, error: 'Enter your safety qualification or certification.' };
+  }
+  if (draft.phone.trim().length < 3 || draft.phone.trim().length > 40) {
+    return { ok: false, error: 'Enter a valid contact phone number.' };
+  }
+  if (draft.assignedLocation.trim().length < 2 || draft.assignedLocation.trim().length > 120) {
+    return { ok: false, error: 'Select or enter the Location you are allotted to observe.' };
+  }
+  if (
+    draft.assignedSubLocation.trim().length < 2 ||
+    draft.assignedSubLocation.trim().length > 120
+  ) {
+    return { ok: false, error: 'Select or enter your allotted Sub location.' };
+  }
+  if (draft.assignedUnit.trim().length < 1 || draft.assignedUnit.trim().length > 60) {
+    return { ok: false, error: 'Select or enter your allotted Unit.' };
+  }
+  if (draft.assignedStage.trim().length < 1 || draft.assignedStage.trim().length > 60) {
+    return { ok: false, error: 'Select or enter your allotted Stage.' };
+  }
+  return { ok: true };
+}
+
+export function validateTrainingModuleDraft(draft: TrainingModuleDraft): ValidationResult {
+  if (draft.title.trim().length < 3 || draft.title.trim().length > 140) {
+    return { ok: false, error: 'Module title must be between 3 and 140 characters.' };
+  }
+  if (
+    !draft.category ||
+    !TRAINING_MODULE_CATEGORIES.includes(draft.category as TrainingModuleCategory)
+  ) {
+    return { ok: false, error: 'Select a valid safety training category.' };
+  }
+  if (draft.summary.trim().length < 5 || draft.summary.trim().length > 400) {
+    return { ok: false, error: 'Provide a short summary (5–400 characters).' };
+  }
+  if (draft.content.trim().length < 10 || draft.content.trim().length > 8000) {
+    return {
+      ok: false,
+      error: 'Enter detailed training points or module instructions (at least 10 characters).',
+    };
+  }
+  if (draft.targetLocation.trim().length < 2 || draft.targetLocation.trim().length > 120) {
+    return { ok: false, error: 'Specify target Location (e.g. All Plant Locations or Boiler Area).' };
+  }
+  if (draft.targetUnit.trim().length < 1 || draft.targetUnit.trim().length > 60) {
+    return { ok: false, error: 'Specify target Unit (e.g. All Units or Unit 6).' };
+  }
+  if (draft.targetStage.trim().length < 1 || draft.targetStage.trim().length > 60) {
+    return { ok: false, error: 'Specify target Stage (e.g. All Stages or Stage II).' };
+  }
+  const mins = Number(draft.durationMinutes);
+  if (!Number.isFinite(mins) || mins < 1 || mins > 480) {
+    return { ok: false, error: 'Duration must be between 1 and 480 minutes.' };
+  }
+  const url = draft.resourceUrl.trim();
+  if (url) {
+    if (url.length > 500 || !/^https?:\/\/.+/i.test(url)) {
+      return {
+        ok: false,
+        error: 'External training link must start with https:// or http:// (max 500 chars).',
+      };
+    }
+  }
+  if (draft.fileDataUrl) {
+    if (draft.fileDataUrl.length > MAX_TRAINING_FILE_DATA_URL_CHARS) {
+      return {
+        ok: false,
+        error:
+          'Uploaded file is too large for direct storage (max ~320 KB). Compress the PDF/image or paste a Google Drive / YouTube link in External Training Link.',
+      };
+    }
+    if (
+      draft.fileMimeType &&
+      !ALLOWED_TRAINING_MIME_TYPES.includes(
+        draft.fileMimeType as (typeof ALLOWED_TRAINING_MIME_TYPES)[number]
+      )
+    ) {
+      return {
+        ok: false,
+        error: 'Supported file formats: PDF, PNG, JPEG, WebP, TXT, or CSV.',
+      };
+    }
+  }
+  return { ok: true };
+}
+
+export interface ProfileUpdateDraft {
+  fullName: string;
+  jobTitle: string;
+  department: string;
+  shiftWindow: string;
+  certificationCode: string;
+  phone: string;
+  assignedLocationId: string;
+  assignedLocation: string;
+  assignedSubLocation: string;
+  assignedUnit: string;
+  assignedStage: string;
+}
+
+export function validateProfileUpdateDraft(draft: ProfileUpdateDraft): ValidationResult {
+  if (draft.fullName.trim().length < 2 || draft.fullName.trim().length > 100) {
+    return { ok: false, error: 'Full name must be between 2 and 100 characters.' };
+  }
+  if (draft.jobTitle.trim().length < 2 || draft.jobTitle.trim().length > 100) {
+    return { ok: false, error: 'Job title must be between 2 and 100 characters.' };
+  }
+  if (draft.department.trim().length < 2 || draft.department.trim().length > 100) {
+    return { ok: false, error: 'Department must be between 2 and 100 characters.' };
+  }
+  if (draft.shiftWindow.trim().length < 2 || draft.shiftWindow.trim().length > 80) {
+    return { ok: false, error: 'Shift window must be between 2 and 80 characters.' };
+  }
+  if (draft.certificationCode.trim().length < 2 || draft.certificationCode.trim().length > 120) {
+    return { ok: false, error: 'Certification summary must be between 2 and 120 characters.' };
+  }
+  if (draft.phone.trim().length < 3 || draft.phone.trim().length > 40) {
+    return { ok: false, error: 'Phone contact must be between 3 and 40 characters.' };
+  }
+  if (draft.assignedLocation.trim().length < 2 || draft.assignedLocation.trim().length > 120) {
+    return { ok: false, error: 'Allotted Location must be between 2 and 120 characters.' };
+  }
+  if (
+    draft.assignedSubLocation.trim().length < 2 ||
+    draft.assignedSubLocation.trim().length > 120
+  ) {
+    return { ok: false, error: 'Allotted Sub location must be between 2 and 120 characters.' };
+  }
+  if (draft.assignedUnit.trim().length < 1 || draft.assignedUnit.trim().length > 60) {
+    return { ok: false, error: 'Allotted Unit is required.' };
+  }
+  if (draft.assignedStage.trim().length < 1 || draft.assignedStage.trim().length > 60) {
+    return { ok: false, error: 'Allotted Stage is required.' };
+  }
+  return { ok: true };
+}
+
 export function computeAdminMetrics(
   users: UserAccount[],
-  projects: ProjectSite[],
+  locations: ObservationLocation[],
+  trainingModules: TrainingModule[],
   attendanceRecords: AttendanceRecord[],
   reports: SafetyReport[],
   todayDateKey: string
 ): AdminMetrics {
   const totalEmployees = users.length;
-  const totalProjects = projects.length;
+  const totalLocations = locations.length;
+  const totalTrainingModules = trainingModules.length;
 
   const todayRecords = attendanceRecords.filter((r) => r.dateKey === todayDateKey);
   const presentIds = new Set(
@@ -212,7 +425,8 @@ export function computeAdminMetrics(
 
   return {
     totalEmployees,
-    totalProjects,
+    totalLocations,
+    totalTrainingModules,
     presentEmployees,
     absentEmployees,
     currentlyOnDuty,
@@ -258,70 +472,6 @@ export function formatCoord(value: number, axis: 'lat' | 'lng'): string {
   return `${Math.abs(value).toFixed(5)}° ${dir}`;
 }
 
-export interface NewProjectDraft {
-  code: string;
-  name: string;
-  location: string;
-  defaultSiteArea: string;
-  leadSupervisor: string;
-  referenceLat: string;
-  referenceLng: string;
-}
-
-export function validateNewProjectDraft(draft: NewProjectDraft): ValidationResult {
-  const code = draft.code.trim().toUpperCase();
-  if (!/^[A-Z0-9-]{2,24}$/.test(code)) {
-    return {
-      ok: false,
-      error: 'Project code must be 2–24 uppercase letters, numbers, or hyphens (e.g. GULF-07).',
-    };
-  }
-  if (draft.name.trim().length < 2 || draft.name.trim().length > 120) {
-    return { ok: false, error: 'Project name must be between 2 and 120 characters.' };
-  }
-  if (draft.location.trim().length < 2 || draft.location.trim().length > 160) {
-    return { ok: false, error: 'Project location is required.' };
-  }
-  if (draft.defaultSiteArea.trim().length < 2 || draft.defaultSiteArea.trim().length > 120) {
-    return { ok: false, error: 'Default site area / work zone is required.' };
-  }
-  if (draft.leadSupervisor.trim().length < 2 || draft.leadSupervisor.trim().length > 100) {
-    return { ok: false, error: 'Lead HSE supervisor name is required.' };
-  }
-  const lat = Number(draft.referenceLat);
-  const lng = Number(draft.referenceLng);
-  if (!Number.isFinite(lat) || lat < -90 || lat > 90) {
-    return { ok: false, error: 'Reference latitude must be between -90 and 90.' };
-  }
-  if (!Number.isFinite(lng) || lng < -180 || lng > 180) {
-    return { ok: false, error: 'Reference longitude must be between -180 and 180.' };
-  }
-  return { ok: true };
-}
-
-export interface ProfileUpdateDraft {
-  fullName: string;
-  jobTitle: string;
-  certificationCode: string;
-  phone: string;
-}
-
-export function validateProfileUpdateDraft(draft: ProfileUpdateDraft): ValidationResult {
-  if (draft.fullName.trim().length < 2 || draft.fullName.trim().length > 100) {
-    return { ok: false, error: 'Full name must be between 2 and 100 characters.' };
-  }
-  if (draft.jobTitle.trim().length < 2 || draft.jobTitle.trim().length > 100) {
-    return { ok: false, error: 'Job title must be between 2 and 100 characters.' };
-  }
-  if (draft.certificationCode.trim().length < 2 || draft.certificationCode.trim().length > 120) {
-    return { ok: false, error: 'Certification summary must be between 2 and 120 characters.' };
-  }
-  if (draft.phone.trim().length < 3 || draft.phone.trim().length > 40) {
-    return { ok: false, error: 'Phone contact must be between 3 and 40 characters.' };
-  }
-  return { ok: true };
-}
-
 function escapeCsvCell(raw: string | number | undefined | null): string {
   const str = String(raw ?? '');
   const safe = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
@@ -336,7 +486,10 @@ export function buildAttendanceCsv(records: AttendanceRecord[]): string {
     'Date',
     'Employee ID',
     'Employee Name',
-    'Project',
+    'Location',
+    'Sub Location',
+    'Unit',
+    'Stage',
     'Check IN',
     'IN Lat',
     'IN Lng',
@@ -350,7 +503,10 @@ export function buildAttendanceCsv(records: AttendanceRecord[]): string {
     r.dateKey,
     r.employeeId,
     r.employeeName,
-    r.projectName,
+    r.locationName,
+    r.subLocation,
+    r.unit,
+    r.stage,
     r.checkIn ? formatTimeShort(r.checkIn.timestampIso) : '',
     r.checkIn ? r.checkIn.gps.latitude.toFixed(5) : '',
     r.checkIn ? r.checkIn.gps.longitude.toFixed(5) : '',
@@ -369,8 +525,10 @@ export function buildSafetyReportsCsv(reports: SafetyReport[]): string {
     'Employee ID',
     'Employee Name',
     'Category',
-    'Project',
-    'Site Area',
+    'Location',
+    'Sub Location',
+    'Unit',
+    'Stage',
     'Status',
     'Description',
     'Corrective Action',
@@ -381,8 +539,10 @@ export function buildSafetyReportsCsv(reports: SafetyReport[]): string {
     r.employeeId,
     r.employeeName,
     r.category,
-    r.projectName,
-    r.siteArea,
+    r.locationName,
+    r.subLocation,
+    r.unit,
+    r.stage,
     r.status,
     r.description,
     r.correctiveAction,
@@ -420,34 +580,37 @@ export interface SiteProximityResult {
 
 export function evaluateSiteProximity(
   gps: Pick<GpsFix, 'latitude' | 'longitude'>,
-  project: Pick<ProjectSite, 'name' | 'referenceLat' | 'referenceLng'> | undefined,
+  location: Pick<ObservationLocation, 'location' | 'subLocation' | 'referenceLat' | 'referenceLng'> | undefined,
   perimeterMeters = 500
 ): SiteProximityResult | null {
-  if (!project) return null;
+  if (!location) return null;
   const distanceMeters = calculateDistanceMeters(
     gps.latitude,
     gps.longitude,
-    project.referenceLat,
-    project.referenceLng
+    location.referenceLat,
+    location.referenceLng
   );
   const distanceLabel =
     distanceMeters >= 1000
       ? `${(distanceMeters / 1000).toFixed(2)} km`
       : `${distanceMeters} m`;
   const withinPerimeter = distanceMeters <= perimeterMeters;
+  const label = `${location.location} (${location.subLocation})`;
   return {
     distanceMeters,
     distanceLabel,
     withinPerimeter,
     summary: withinPerimeter
-      ? `${distanceLabel} from ${project.name} · Within ${perimeterMeters} m perimeter`
-      : `${distanceLabel} from ${project.name} · Outside ${perimeterMeters} m perimeter`,
+      ? `${distanceLabel} from ${label} · Within ${perimeterMeters} m perimeter`
+      : `${distanceLabel} from ${label} · Outside ${perimeterMeters} m perimeter`,
   };
 }
 
 export interface AttendanceHistoryFilters {
   employeeId: string;
-  projectId: string;
+  locationId: string;
+  unit?: string;
+  stage?: string;
   status: 'ALL' | 'on_duty' | 'shift_completed';
   query: string;
 }
@@ -461,7 +624,13 @@ export function filterAttendanceRecords(
     if (filters.employeeId !== 'ALL' && rec.employeeId !== filters.employeeId) {
       return false;
     }
-    if (filters.projectId !== 'ALL' && rec.projectId !== filters.projectId) {
+    if (filters.locationId !== 'ALL' && rec.locationId !== filters.locationId) {
+      return false;
+    }
+    if (filters.unit && filters.unit !== 'ALL' && rec.unit !== filters.unit) {
+      return false;
+    }
+    if (filters.stage && filters.stage !== 'ALL' && rec.stage !== filters.stage) {
       return false;
     }
     if (filters.status !== 'ALL') {
@@ -469,7 +638,8 @@ export function filterAttendanceRecords(
       if (st !== filters.status) return false;
     }
     if (q) {
-      const hay = `${rec.employeeName} ${rec.employeeId} ${rec.projectName} ${rec.dateKey}`.toLowerCase();
+      const hay =
+        `${rec.employeeName} ${rec.employeeId} ${rec.locationName} ${rec.subLocation} ${rec.unit} ${rec.stage} ${rec.dateKey}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;

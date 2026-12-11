@@ -6,6 +6,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  limit,
   onSnapshot,
   query,
   runTransaction,
@@ -27,14 +28,19 @@ import type {
   AttendancePunch,
   AttendanceRecord,
   AuditLogEntry,
-  ProjectSite,
+  MemberOnboardingDraft,
+  ObservationLocation,
   SafetyReport,
   SafetyReportCategory,
   SafetyReportDraft,
   SafetyReportStatus,
+  TrainingModule,
+  TrainingModuleCategory,
+  TrainingModuleDraft,
   UserAccount,
   UserRole,
 } from '../types/safety';
+import { formatLocationHierarchy, MAX_TRAINING_FILE_DATA_URL_CHARS } from '../utils/safetyLogic';
 
 const MAX_PHOTO_CHARS = 44000;
 
@@ -55,6 +61,11 @@ function clampString(value: string, maxLen: number): string {
 function sanitizeEmployeeId(raw: string): string {
   const cleaned = raw.toUpperCase().replace(/[^A-Z0-9-]/g, '');
   return cleaned.length >= 3 ? cleaned.slice(0, 32) : 'STW-1001';
+}
+
+function sanitizeCode(raw: string): string {
+  const cleaned = raw.toUpperCase().replace(/[^A-Z0-9-]/g, '');
+  return cleaned.length >= 2 ? cleaned.slice(0, 24) : 'LOC-01';
 }
 
 export async function compressPhotoForFirestore(
@@ -113,34 +124,89 @@ async function resolveIsAdmin(firebaseUser: FirebaseUser): Promise<boolean> {
   }
 }
 
-export async function loadLiveProjects(): Promise<ProjectSite[]> {
-  const projectsPath = 'projects';
+export async function loadLiveLocations(): Promise<ObservationLocation[]> {
+  const locationsPath = 'locations';
   try {
-    const q = query(collection(db, projectsPath), where('isActive', '==', true));
+    const q = query(
+      collection(db, locationsPath),
+      where('isActive', '==', true),
+      limit(250)
+    );
     const snap = await getDocs(q);
-    return snap.docs.map((d) => {
-      const data = d.data();
-      return {
-        id: d.id,
-        code: String(data.code),
-        name: String(data.name),
-        location: String(data.location),
-        defaultSiteArea: String(data.defaultSiteArea),
-        leadSupervisor: String(data.leadSupervisor),
-        referenceLat: Number(data.referenceLat),
-        referenceLng: Number(data.referenceLng),
-      };
-    });
+    return snap.docs
+      .map((d) => {
+        const data = d.data();
+        return {
+          id: d.id,
+          code: String(data.code),
+          location: String(data.location),
+          subLocation: String(data.subLocation),
+          unit: String(data.unit),
+          stage: String(data.stage),
+          leadSupervisor: String(data.leadSupervisor),
+          referenceLat: Number(data.referenceLat),
+          referenceLng: Number(data.referenceLng),
+        };
+      })
+      .sort((a, b) => a.location.localeCompare(b.location));
   } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, projectsPath);
+    handleFirestoreError(error, OperationType.LIST, locationsPath);
   }
+}
+
+function mapUserDoc(
+  id: string,
+  d: Record<string, unknown>,
+  email: string,
+  phone: string,
+  overrideRole?: UserRole
+): UserAccount {
+  const role: UserRole =
+    overrideRole ?? (d.role === 'admin' ? 'admin' : 'steward');
+  const assignedLocation = String(
+    d.assignedLocation || d.assignedSiteArea || 'Unassigned'
+  );
+  const assignedSubLocation = String(d.assignedSubLocation || 'General Area');
+  const assignedUnit = String(d.assignedUnit || 'Common');
+  const assignedStage = String(d.assignedStage || 'Stage I');
+
+  return {
+    id,
+    employeeId: String(d.employeeId || 'STW-1001'),
+    password: '',
+    fullName: String(d.fullName || 'Safety Officer'),
+    role,
+    jobTitle: String(d.jobTitle || 'Field Safety Steward'),
+    department: String(d.department || 'Safety & Operations'),
+    assignedLocationId: String(d.assignedLocationId || 'unassigned'),
+    assignedLocation,
+    assignedSubLocation,
+    assignedUnit,
+    assignedStage,
+    assignedSiteArea: String(
+      d.assignedSiteArea ||
+        formatLocationHierarchy({
+          location: assignedLocation,
+          subLocation: assignedSubLocation,
+          unit: assignedUnit,
+          stage: assignedStage,
+        })
+    ),
+    shiftWindow: String(d.shiftWindow || '06:30 – 18:30 (Day Shift)'),
+    certificationCode: String(d.certificationCode || 'Plant Safety Induction'),
+    email,
+    phone,
+    avatarUrl: String(d.avatarUrl || DEMO_ASSETS.stewardAvatar),
+    profileCompleted:
+      role === 'admin' ? true : Boolean(d.profileCompleted === true),
+  };
 }
 
 export async function bootstrapLiveUser(
   firebaseUser: FirebaseUser
-): Promise<{ user: UserAccount; projects: ProjectSite[] }> {
+): Promise<{ user: UserAccount; locations: ObservationLocation[] }> {
   const isAdminUser = await resolveIsAdmin(firebaseUser);
-  const projects = await loadLiveProjects();
+  const locations = await loadLiveLocations();
 
   const userPath = `users/${firebaseUser.uid}`;
   const contactPath = `users/${firebaseUser.uid}/private/contact`;
@@ -176,27 +242,21 @@ export async function bootstrapLiveUser(
       : 'steward';
 
     return {
-      projects,
-      user: {
-        id: firebaseUser.uid,
-        employeeId: String(d.employeeId),
-        password: '',
-        fullName: String(d.fullName),
-        role: effectiveRole,
-        jobTitle: String(d.jobTitle),
-        assignedProjectId: String(d.assignedProjectId),
-        assignedSiteArea: String(d.assignedSiteArea),
-        shiftWindow: String(d.shiftWindow),
-        certificationCode: String(d.certificationCode),
-        email: contactEmail,
-        phone: contactPhone,
-        avatarUrl: String(d.avatarUrl || DEMO_ASSETS.stewardAvatar),
-      },
+      locations,
+      user: mapUserDoc(
+        firebaseUser.uid,
+        d,
+        contactEmail,
+        contactPhone,
+        effectiveRole
+      ),
     };
   }
 
-  // First-time user profile creation in live Cloud Firestore
-  const defaultProject = projects[0];
+  // First-time user profile creation in live Cloud Firestore.
+  // Non-admin members start with profileCompleted: false so onboarding prompts them
+  // for their job details and allotted observation Location/Sub location/Unit/Stage.
+  const defaultLoc = locations[0];
   const role: UserRole = isAdminUser ? 'admin' : 'steward';
   const employeeId = sanitizeEmployeeId(
     isAdminUser
@@ -204,7 +264,8 @@ export async function bootstrapLiveUser(
       : `STW-${firebaseUser.uid.slice(0, 4)}`
   );
   const fullName = clampString(
-    firebaseUser.displayName || (isAdminUser ? 'HSE Administrator' : 'Field Safety Steward'),
+    firebaseUser.displayName ||
+      (isAdminUser ? 'HSE Administrator' : 'Field Safety Steward'),
     100
   );
   const avatarUrl = clampString(
@@ -218,11 +279,19 @@ export async function bootstrapLiveUser(
     fullName: fullName.length >= 2 ? fullName : 'Safety Officer',
     role,
     jobTitle: isAdminUser ? 'HSE Operations Director' : 'Field Safety Steward',
-    assignedProjectId: defaultProject ? defaultProject.id : 'unassigned',
-    assignedSiteArea: defaultProject ? defaultProject.defaultSiteArea : 'Unassigned',
+    department: isAdminUser ? 'HSE Administration' : 'Plant Operations',
+    assignedLocationId: defaultLoc ? defaultLoc.id : 'unassigned',
+    assignedLocation: defaultLoc ? defaultLoc.location : 'Unassigned',
+    assignedSubLocation: defaultLoc ? defaultLoc.subLocation : 'General Area',
+    assignedUnit: defaultLoc ? defaultLoc.unit : 'Common',
+    assignedStage: defaultLoc ? defaultLoc.stage : 'Stage I',
+    assignedSiteArea: defaultLoc
+      ? clampString(formatLocationHierarchy(defaultLoc), 120)
+      : 'Unassigned',
     shiftWindow: '06:30 – 18:30 (Day Shift)',
-    certificationCode: isAdminUser ? 'CSP · ISO 45001' : 'OSHA-30 Certified',
+    certificationCode: isAdminUser ? 'CSP · ISO 45001' : 'Plant Safety Induction',
     avatarUrl,
+    profileCompleted: isAdminUser,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
@@ -245,29 +314,112 @@ export async function bootstrapLiveUser(
   }
 
   return {
-    projects,
-    user: {
-      id: firebaseUser.uid,
-      employeeId: newProfile.employeeId,
-      password: '',
-      fullName: newProfile.fullName,
-      role: newProfile.role,
-      jobTitle: newProfile.jobTitle,
-      assignedProjectId: newProfile.assignedProjectId,
-      assignedSiteArea: newProfile.assignedSiteArea,
-      shiftWindow: newProfile.shiftWindow,
-      certificationCode: newProfile.certificationCode,
-      email: contactEmail,
-      phone: contactPhone,
-      avatarUrl: newProfile.avatarUrl,
-    },
+    locations,
+    user: mapUserDoc(firebaseUser.uid, newProfile, contactEmail, contactPhone, role),
   };
+}
+
+export async function completeMemberOnboarding(
+  user: UserAccount,
+  draft: MemberOnboardingDraft
+): Promise<UserAccount> {
+  const userPath = `users/${user.id}`;
+  const contactPath = `users/${user.id}/private/contact`;
+
+  const cleanEmpId = sanitizeEmployeeId(draft.employeeId);
+  const cleanLocation = clampString(draft.assignedLocation, 120);
+  const cleanSubLocation = clampString(draft.assignedSubLocation, 120);
+  const cleanUnit = clampString(draft.assignedUnit, 60);
+  const cleanStage = clampString(draft.assignedStage, 60);
+  const cleanSiteArea = clampString(
+    formatLocationHierarchy({
+      location: cleanLocation,
+      subLocation: cleanSubLocation,
+      unit: cleanUnit,
+      stage: cleanStage,
+    }),
+    120
+  );
+
+  const updates = {
+    employeeId: cleanEmpId,
+    fullName: clampString(draft.fullName, 100),
+    jobTitle: clampString(draft.jobTitle, 100),
+    department: clampString(draft.department, 100),
+    shiftWindow: clampString(draft.shiftWindow, 80),
+    certificationCode: clampString(draft.certificationCode, 120),
+    assignedLocationId: draft.assignedLocationId || 'unassigned',
+    assignedLocation: cleanLocation,
+    assignedSubLocation: cleanSubLocation,
+    assignedUnit: cleanUnit,
+    assignedStage: cleanStage,
+    assignedSiteArea: cleanSiteArea,
+    profileCompleted: true,
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    await updateDoc(doc(db, 'users', user.id), updates);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, userPath);
+  }
+
+  try {
+    const contactRef = doc(db, 'users', user.id, 'private', 'contact');
+    const existingContact = await getDoc(contactRef);
+    const cleanPhone = clampString(draft.phone, 40);
+    if (existingContact.exists()) {
+      await updateDoc(contactRef, {
+        email: clampString(user.email, 160),
+        phone: cleanPhone,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(contactRef, {
+        uid: user.id,
+        email: clampString(user.email, 160),
+        phone: cleanPhone,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, contactPath);
+  }
+
+  const completedUser: UserAccount = {
+    ...user,
+    employeeId: cleanEmpId,
+    fullName: updates.fullName,
+    jobTitle: updates.jobTitle,
+    department: updates.department,
+    shiftWindow: updates.shiftWindow,
+    certificationCode: updates.certificationCode,
+    phone: clampString(draft.phone, 40),
+    assignedLocationId: updates.assignedLocationId,
+    assignedLocation: cleanLocation,
+    assignedSubLocation: cleanSubLocation,
+    assignedUnit: cleanUnit,
+    assignedStage: cleanStage,
+    assignedSiteArea: cleanSiteArea,
+    profileCompleted: true,
+  };
+
+  await appendLiveAuditLog(
+    completedUser,
+    'Member Onboarding Completed',
+    cleanSiteArea,
+    'confirmed',
+    `${updates.jobTitle} (${updates.department}) registered for ${cleanSiteArea}.`
+  );
+
+  return completedUser;
 }
 
 export function subscribeLiveWorkspace(
   user: UserAccount,
   callbacks: {
-    onProjects: (projects: ProjectSite[]) => void;
+    onLocations: (locations: ObservationLocation[]) => void;
+    onTrainingModules: (modules: TrainingModule[]) => void;
     onUsers: (users: UserAccount[]) => void;
     onAttendance: (records: AttendanceRecord[]) => void;
     onReports: (reports: SafetyReport[]) => void;
@@ -278,35 +430,37 @@ export function subscribeLiveWorkspace(
   const unsubs: Unsubscribe[] = [];
   const isAdmin = user.role === 'admin';
 
-  // 1. Projects
-  const projectsQuery = query(
-    collection(db, 'projects'),
-    where('isActive', '==', true)
+  // 1. Observation Locations
+  const locationsQuery = query(
+    collection(db, 'locations'),
+    where('isActive', '==', true),
+    limit(250)
   );
   unsubs.push(
     onSnapshot(
-      projectsQuery,
+      locationsQuery,
       (snap) => {
-        const list: ProjectSite[] = snap.docs
+        const list: ObservationLocation[] = snap.docs
           .map((d) => {
             const data = d.data();
             return {
               id: d.id,
               code: String(data.code),
-              name: String(data.name),
               location: String(data.location),
-              defaultSiteArea: String(data.defaultSiteArea),
+              subLocation: String(data.subLocation),
+              unit: String(data.unit),
+              stage: String(data.stage),
               leadSupervisor: String(data.leadSupervisor),
               referenceLat: Number(data.referenceLat),
               referenceLng: Number(data.referenceLng),
             };
           })
-          .sort((a, b) => a.name.localeCompare(b.name));
-        callbacks.onProjects(list);
+          .sort((a, b) => a.location.localeCompare(b.location));
+        callbacks.onLocations(list);
       },
       (err) => {
         try {
-          handleFirestoreError(err, OperationType.LIST, 'projects');
+          handleFirestoreError(err, OperationType.LIST, 'locations');
         } catch (wrapped) {
           callbacks.onError(wrapped as Error);
         }
@@ -314,33 +468,72 @@ export function subscribeLiveWorkspace(
     )
   );
 
-  // 2. Users (Admin sees all registered employees; steward sees own profile)
+  // 2. Safety Training Modules
+  const trainingQuery = isAdmin
+    ? query(collection(db, 'training_modules'), limit(150))
+    : query(
+        collection(db, 'training_modules'),
+        where('isActive', '==', true),
+        limit(150)
+      );
+  unsubs.push(
+    onSnapshot(
+      trainingQuery,
+      (snap) => {
+        const list: TrainingModule[] = snap.docs
+          .map((d) => {
+            const data = d.data();
+            return {
+              id: d.id,
+              title: String(data.title),
+              category: data.category as TrainingModuleCategory,
+              summary: String(data.summary),
+              content: String(data.content),
+              targetLocation: String(data.targetLocation),
+              targetUnit: String(data.targetUnit),
+              targetStage: String(data.targetStage),
+              durationMinutes: Number(data.durationMinutes || 15),
+              resourceUrl: data.resourceUrl ? String(data.resourceUrl) : undefined,
+              fileName: data.fileName ? String(data.fileName) : undefined,
+              fileMimeType: data.fileMimeType ? String(data.fileMimeType) : undefined,
+              fileDataUrl: data.fileDataUrl ? String(data.fileDataUrl) : undefined,
+              uploadedByUid: String(data.uploadedByUid),
+              uploadedByName: String(data.uploadedByName),
+              isActive: Boolean(data.isActive !== false),
+              createdAtIso: toIsoString(data.createdAt),
+              updatedAtIso: toIsoString(data.updatedAt),
+            };
+          })
+          .sort((a, b) => b.createdAtIso.localeCompare(a.createdAtIso));
+        callbacks.onTrainingModules(list);
+      },
+      (err) => {
+        try {
+          handleFirestoreError(err, OperationType.LIST, 'training_modules');
+        } catch (wrapped) {
+          callbacks.onError(wrapped as Error);
+        }
+      }
+    )
+  );
+
+  // 3. Users
   const usersQuery = isAdmin
-    ? collection(db, 'users')
-    : query(collection(db, 'users'), where('uid', '==', user.id));
+    ? query(collection(db, 'users'), limit(250))
+    : query(collection(db, 'users'), where('uid', '==', user.id), limit(1));
   unsubs.push(
     onSnapshot(
       usersQuery,
       (snap) => {
         const list: UserAccount[] = snap.docs
-          .map((d) => {
-            const data = d.data();
-            return {
-              id: d.id,
-              employeeId: String(data.employeeId),
-              password: '',
-              fullName: String(data.fullName),
-              role: (data.role === 'admin' ? 'admin' : 'steward') as UserRole,
-              jobTitle: String(data.jobTitle),
-              assignedProjectId: String(data.assignedProjectId),
-              assignedSiteArea: String(data.assignedSiteArea),
-              shiftWindow: String(data.shiftWindow),
-              certificationCode: String(data.certificationCode),
-              email: d.id === user.id ? user.email : 'Private',
-              phone: d.id === user.id ? user.phone : 'Private',
-              avatarUrl: String(data.avatarUrl || DEMO_ASSETS.stewardAvatar),
-            };
-          })
+          .map((d) =>
+            mapUserDoc(
+              d.id,
+              d.data(),
+              d.id === user.id ? user.email : 'Private',
+              d.id === user.id ? user.phone : 'Private'
+            )
+          )
           .sort((a, b) => a.fullName.localeCompare(b.fullName));
         callbacks.onUsers(list);
       },
@@ -354,10 +547,10 @@ export function subscribeLiveWorkspace(
     )
   );
 
-  // 3. Attendance records
+  // 4. Attendance records
   const attendanceQuery = isAdmin
-    ? collection(db, 'attendance')
-    : query(collection(db, 'attendance'), where('uid', '==', user.id));
+    ? query(collection(db, 'attendance'), limit(300))
+    : query(collection(db, 'attendance'), where('uid', '==', user.id), limit(120));
   unsubs.push(
     onSnapshot(
       attendanceQuery,
@@ -370,8 +563,13 @@ export function subscribeLiveWorkspace(
               uid: String(data.uid),
               employeeId: String(data.employeeId),
               employeeName: String(data.employeeName),
-              projectId: String(data.projectId),
-              projectName: String(data.projectName),
+              locationId: String(data.locationId ?? data.projectId ?? 'unassigned'),
+              locationName: String(
+                data.locationName ?? data.projectName ?? 'NTPC Barauni Plant'
+              ),
+              subLocation: String(data.subLocation ?? 'General Area'),
+              unit: String(data.unit ?? 'Common'),
+              stage: String(data.stage ?? 'Stage I'),
               dateKey: String(data.dateKey),
               checkIn: data.checkIn as AttendancePunch | undefined,
               checkOut: data.checkOut as AttendancePunch | undefined,
@@ -391,10 +589,10 @@ export function subscribeLiveWorkspace(
     )
   );
 
-  // 4. Safety Reports
+  // 5. Safety Reports
   const reportsQuery = isAdmin
-    ? collection(db, 'safety_reports')
-    : query(collection(db, 'safety_reports'), where('uid', '==', user.id));
+    ? query(collection(db, 'safety_reports'), limit(300))
+    : query(collection(db, 'safety_reports'), where('uid', '==', user.id), limit(120));
   unsubs.push(
     onSnapshot(
       reportsQuery,
@@ -402,15 +600,34 @@ export function subscribeLiveWorkspace(
         const list: SafetyReport[] = snap.docs
           .map((d) => {
             const data = d.data();
+            const locationName = String(
+              data.locationName ?? data.projectName ?? 'NTPC Barauni Plant'
+            );
+            const subLocation = String(
+              data.subLocation ?? data.siteArea ?? 'General Area'
+            );
+            const unit = String(data.unit ?? 'Common');
+            const stage = String(data.stage ?? 'Stage I');
             return {
               id: d.id,
               uid: String(data.uid),
               employeeId: String(data.employeeId),
               employeeName: String(data.employeeName),
               category: data.category as SafetyReportCategory,
-              projectId: String(data.projectId),
-              projectName: String(data.projectName),
-              siteArea: String(data.siteArea),
+              locationId: String(data.locationId ?? data.projectId ?? 'unassigned'),
+              locationName,
+              subLocation,
+              unit,
+              stage,
+              siteArea: String(
+                data.siteArea ||
+                  formatLocationHierarchy({
+                    location: locationName,
+                    subLocation,
+                    unit,
+                    stage,
+                  })
+              ),
               description: String(data.description),
               correctiveAction: String(data.correctiveAction),
               photoUrl: data.photoUrl ? String(data.photoUrl) : undefined,
@@ -434,10 +651,10 @@ export function subscribeLiveWorkspace(
     )
   );
 
-  // 5. Audit Logs
+  // 6. Audit Logs
   const auditQuery = isAdmin
-    ? collection(db, 'audit_logs')
-    : query(collection(db, 'audit_logs'), where('actorUid', '==', user.id));
+    ? query(collection(db, 'audit_logs'), limit(250))
+    : query(collection(db, 'audit_logs'), where('actorUid', '==', user.id), limit(100));
   unsubs.push(
     onSnapshot(
       auditQuery,
@@ -477,7 +694,7 @@ export function subscribeLiveWorkspace(
 
 export async function recordLiveAttendanceInFirestore(
   user: UserAccount,
-  project: ProjectSite,
+  location: ObservationLocation,
   action: 'IN' | 'OUT',
   dateKey: string,
   punch: AttendancePunch
@@ -522,8 +739,11 @@ export async function recordLiveAttendanceInFirestore(
           uid: user.id,
           employeeId: sanitizeEmployeeId(user.employeeId),
           employeeName: clampString(user.fullName, 100),
-          projectId: project.id,
-          projectName: clampString(project.name, 120),
+          locationId: location.id,
+          locationName: clampString(location.location, 120),
+          subLocation: clampString(location.subLocation, 120),
+          unit: clampString(location.unit, 60),
+          stage: clampString(location.stage, 60),
           dateKey,
           status: 'on_duty',
           checkIn: verifiedPunch,
@@ -552,9 +772,9 @@ export async function recordLiveAttendanceInFirestore(
     await appendLiveAuditLog(
       user,
       `Attendance ${action} Confirmed`,
-      project.name,
+      formatLocationHierarchy(location),
       'confirmed',
-      `Server-validated foreground GPS (±${verifiedPunch.gps.accuracyMeters.toFixed(1)} m) and private photo record.`
+      `Server-validated foreground GPS (±${verifiedPunch.gps.accuracyMeters.toFixed(1)} m) and photo record.`
     );
 
     return { ok: true };
@@ -578,15 +798,21 @@ export async function updateLiveAttendanceRecord(
   adminUser: UserAccount,
   record: AttendanceRecord,
   updates: {
-    projectId: string;
-    projectName: string;
+    locationId: string;
+    locationName: string;
+    subLocation: string;
+    unit: string;
+    stage: string;
     status: 'on_duty' | 'shift_completed';
   }
 ): Promise<void> {
   const path = `attendance/${record.id}`;
   const payload: Record<string, unknown> = {
-    projectId: updates.projectId,
-    projectName: clampString(updates.projectName, 120),
+    locationId: updates.locationId,
+    locationName: clampString(updates.locationName, 120),
+    subLocation: clampString(updates.subLocation, 120),
+    unit: clampString(updates.unit, 60),
+    stage: clampString(updates.stage, 60),
     status: updates.status,
     updatedAt: serverTimestamp(),
   };
@@ -606,7 +832,7 @@ export async function updateLiveAttendanceRecord(
     'Attendance Record Edited',
     `${record.employeeName} · ${record.dateKey}`,
     'reviewed',
-    `Admin updated project to ${updates.projectName} and status to ${updates.status}.`
+    `Admin updated location to ${formatLocationHierarchy(updates)} and status to ${updates.status}.`
   );
 }
 
@@ -626,13 +852,13 @@ export async function deleteLiveAttendanceRecord(
     'Attendance Record Deleted',
     `${record.employeeName} · ${record.dateKey}`,
     'reviewed',
-    `Admin removed attendance record for ${record.projectName}.`
+    `Admin removed attendance record for ${formatLocationHierarchy(record)}.`
   );
 }
 
 export async function submitLiveSafetyReport(
   user: UserAccount,
-  project: ProjectSite,
+  location: ObservationLocation,
   draft: SafetyReportDraft,
   dateKey: string
 ): Promise<{ ok: boolean; error?: string }> {
@@ -640,15 +866,27 @@ export async function submitLiveSafetyReport(
   const path = `safety_reports/${reportId}`;
 
   const safePhoto = await compressPhotoForFirestore(draft.photoUrl);
+  const hierarchyLabel = clampString(
+    formatLocationHierarchy({
+      location: draft.locationName || location.location,
+      subLocation: draft.subLocation || location.subLocation,
+      unit: draft.unit || location.unit,
+      stage: draft.stage || location.stage,
+    }),
+    120
+  );
 
   const payload: Record<string, unknown> = {
     uid: user.id,
     employeeId: sanitizeEmployeeId(user.employeeId),
     employeeName: clampString(user.fullName, 100),
     category: draft.category,
-    projectId: project.id,
-    projectName: clampString(project.name, 120),
-    siteArea: clampString(draft.siteArea, 120),
+    locationId: location.id,
+    locationName: clampString(draft.locationName || location.location, 120),
+    subLocation: clampString(draft.subLocation || location.subLocation, 120),
+    unit: clampString(draft.unit || location.unit, 60),
+    stage: clampString(draft.stage || location.stage, 60),
+    siteArea: hierarchyLabel,
     description: clampString(draft.description, 2000),
     correctiveAction: clampString(draft.correctiveAction, 2000),
     dateKey,
@@ -670,9 +908,9 @@ export async function submitLiveSafetyReport(
   await appendLiveAuditLog(
     user,
     'Safety Report Submitted',
-    `${draft.category} · ${project.name}`,
+    `${draft.category} · ${hierarchyLabel}`,
     'confirmed',
-    `Persisted to Cloud Firestore for ${clampString(draft.siteArea, 120)}.`
+    `Persisted to Cloud Firestore for ${hierarchyLabel}.`
   );
 
   return { ok: true };
@@ -697,7 +935,7 @@ export async function reviewLiveSafetyReport(
   await appendLiveAuditLog(
     adminUser,
     nextStatus === 'approved' ? 'Safety Report Approved' : 'Follow-up Requested',
-    `${report.category} · ${report.projectName}`,
+    `${report.category} · ${report.locationName}`,
     'reviewed',
     `Admin updated status to ${nextStatus} for ${report.employeeName}.`
   );
@@ -705,9 +943,11 @@ export async function reviewLiveSafetyReport(
 
 export interface SafetyReportAdminUpdates {
   category: SafetyReportCategory;
-  projectId: string;
-  projectName: string;
-  siteArea: string;
+  locationId: string;
+  locationName: string;
+  subLocation: string;
+  unit: string;
+  stage: string;
   description: string;
   correctiveAction: string;
   status: SafetyReportStatus;
@@ -719,12 +959,24 @@ export async function updateLiveSafetyReport(
   updates: SafetyReportAdminUpdates
 ): Promise<void> {
   const path = `safety_reports/${report.id}`;
+  const siteArea = clampString(
+    formatLocationHierarchy({
+      location: updates.locationName,
+      subLocation: updates.subLocation,
+      unit: updates.unit,
+      stage: updates.stage,
+    }),
+    120
+  );
   try {
     await updateDoc(doc(db, 'safety_reports', report.id), {
       category: updates.category,
-      projectId: updates.projectId,
-      projectName: clampString(updates.projectName, 120),
-      siteArea: clampString(updates.siteArea, 120),
+      locationId: updates.locationId,
+      locationName: clampString(updates.locationName, 120),
+      subLocation: clampString(updates.subLocation, 120),
+      unit: clampString(updates.unit, 60),
+      stage: clampString(updates.stage, 60),
+      siteArea,
       description: clampString(updates.description, 2000),
       correctiveAction: clampString(updates.correctiveAction, 2000),
       status: updates.status,
@@ -738,7 +990,7 @@ export async function updateLiveSafetyReport(
   await appendLiveAuditLog(
     adminUser,
     'Safety Report Edited',
-    `${updates.category} · ${updates.projectName}`,
+    `${updates.category} · ${siteArea}`,
     'reviewed',
     `Admin modified report ${report.id} (status: ${updates.status}).`
   );
@@ -758,7 +1010,7 @@ export async function deleteLiveSafetyReport(
   await appendLiveAuditLog(
     adminUser,
     'Safety Report Deleted',
-    `${report.category} · ${report.projectName}`,
+    `${report.category} · ${report.locationName}`,
     'reviewed',
     `Admin deleted safety report submitted by ${report.employeeName}.`
   );
@@ -789,116 +1041,260 @@ export async function appendLiveAuditLog(
   }
 }
 
-export async function createLiveProject(
+// =========================================================================
+// Observation Location CRUD (Location / Sub location / Unit / Stage)
+// =========================================================================
+export async function createLiveLocation(
   adminUser: UserAccount,
-  project: Omit<ProjectSite, 'id'>
-): Promise<ProjectSite> {
-  const slug = project.code
+  loc: Omit<ObservationLocation, 'id'>
+): Promise<ObservationLocation> {
+  const slug = loc.code
     .trim()
     .toLowerCase()
     .replace(/[^a-z0-9-]+/g, '-');
-  const projectId = `proj-${slug}-${Date.now().toString(36).slice(-4)}`;
-  const path = `projects/${projectId}`;
+  const locationId = `loc-${slug}-${Date.now().toString(36).slice(-4)}`;
+  const path = `locations/${locationId}`;
 
-  const cleanCode = project.code.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 24);
+  const cleanCode = sanitizeCode(loc.code);
   const payload = {
     code: cleanCode,
-    name: clampString(project.name, 120),
-    location: clampString(project.location, 160),
-    defaultSiteArea: clampString(project.defaultSiteArea, 120),
-    leadSupervisor: clampString(project.leadSupervisor, 100),
-    referenceLat: Number(project.referenceLat),
-    referenceLng: Number(project.referenceLng),
+    location: clampString(loc.location, 120),
+    subLocation: clampString(loc.subLocation, 120),
+    unit: clampString(loc.unit, 60),
+    stage: clampString(loc.stage, 60),
+    leadSupervisor: clampString(loc.leadSupervisor, 100),
+    referenceLat: Number(loc.referenceLat),
+    referenceLng: Number(loc.referenceLng),
     isActive: true,
     createdAt: serverTimestamp(),
   };
 
   try {
-    await setDoc(doc(db, 'projects', projectId), payload);
+    await setDoc(doc(db, 'locations', locationId), payload);
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
   }
 
   await appendLiveAuditLog(
     adminUser,
-    'Project Created',
-    `${payload.name} (${payload.code})`,
+    'Observation Location Added',
+    `${payload.location} · ${payload.subLocation} (${cleanCode})`,
     'confirmed',
-    `Initialized project site at ${payload.location}.`
+    `Added ${payload.unit} / ${payload.stage} under supervisor ${payload.leadSupervisor}.`
   );
 
   return {
-    id: projectId,
+    id: locationId,
     code: payload.code,
-    name: payload.name,
     location: payload.location,
-    defaultSiteArea: payload.defaultSiteArea,
+    subLocation: payload.subLocation,
+    unit: payload.unit,
+    stage: payload.stage,
     leadSupervisor: payload.leadSupervisor,
     referenceLat: payload.referenceLat,
     referenceLng: payload.referenceLng,
   };
 }
 
-export async function updateLiveProject(
+export async function updateLiveLocation(
   adminUser: UserAccount,
-  projectId: string,
-  project: Omit<ProjectSite, 'id'>
+  locationId: string,
+  loc: Omit<ObservationLocation, 'id'>
 ): Promise<void> {
-  const path = `projects/${projectId}`;
-  const cleanCode = project.code.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 24);
+  const path = `locations/${locationId}`;
+  const cleanCode = sanitizeCode(loc.code);
   const payload = {
     code: cleanCode,
-    name: clampString(project.name, 120),
-    location: clampString(project.location, 160),
-    defaultSiteArea: clampString(project.defaultSiteArea, 120),
-    leadSupervisor: clampString(project.leadSupervisor, 100),
-    referenceLat: Number(project.referenceLat),
-    referenceLng: Number(project.referenceLng),
+    location: clampString(loc.location, 120),
+    subLocation: clampString(loc.subLocation, 120),
+    unit: clampString(loc.unit, 60),
+    stage: clampString(loc.stage, 60),
+    leadSupervisor: clampString(loc.leadSupervisor, 100),
+    referenceLat: Number(loc.referenceLat),
+    referenceLng: Number(loc.referenceLng),
     isActive: true,
   };
 
   try {
-    await updateDoc(doc(db, 'projects', projectId), payload);
+    await updateDoc(doc(db, 'locations', locationId), payload);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 
   await appendLiveAuditLog(
     adminUser,
-    'Project Updated',
-    `${payload.name} (${payload.code})`,
+    'Observation Location Updated',
+    `${payload.location} · ${payload.subLocation} (${cleanCode})`,
     'reviewed',
-    `Admin updated site details for ${payload.location}.`
+    `Admin updated ${payload.unit} / ${payload.stage}.`
   );
 }
 
-export async function deleteLiveProject(
+export async function deleteLiveLocation(
   adminUser: UserAccount,
-  project: ProjectSite
+  loc: ObservationLocation
 ): Promise<void> {
-  const path = `projects/${project.id}`;
+  const path = `locations/${loc.id}`;
   try {
-    await deleteDoc(doc(db, 'projects', project.id));
+    await deleteDoc(doc(db, 'locations', loc.id));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
 
   await appendLiveAuditLog(
     adminUser,
-    'Project Deleted',
-    `${project.name} (${project.code})`,
+    'Observation Location Deleted',
+    `${loc.location} · ${loc.subLocation} (${loc.code})`,
     'reviewed',
-    `Admin permanently removed project site ${project.code}.`
+    `Admin removed observation location ${loc.code}.`
   );
 }
 
+// =========================================================================
+// Safety Training Module Upload & Management CRUD
+// =========================================================================
+export async function createLiveTrainingModule(
+  adminUser: UserAccount,
+  draft: TrainingModuleDraft
+): Promise<void> {
+  const moduleId = `trn-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const path = `training_modules/${moduleId}`;
+
+  const payload: Record<string, unknown> = {
+    title: clampString(draft.title, 140),
+    category: draft.category,
+    summary: clampString(draft.summary, 400),
+    content: clampString(draft.content, 8000),
+    targetLocation: clampString(draft.targetLocation, 120),
+    targetUnit: clampString(draft.targetUnit, 60),
+    targetStage: clampString(draft.targetStage, 60),
+    durationMinutes: Math.max(1, Math.min(480, Number(draft.durationMinutes) || 15)),
+    uploadedByUid: adminUser.id,
+    uploadedByName: clampString(adminUser.fullName, 100),
+    isActive: true,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  const trimmedUrl = draft.resourceUrl.trim();
+  if (trimmedUrl) {
+    payload.resourceUrl = trimmedUrl.slice(0, 500);
+  }
+  if (
+    draft.fileDataUrl &&
+    draft.fileName &&
+    draft.fileMimeType &&
+    draft.fileDataUrl.length <= MAX_TRAINING_FILE_DATA_URL_CHARS
+  ) {
+    payload.fileName = clampString(draft.fileName, 160);
+    payload.fileMimeType = clampString(draft.fileMimeType, 120);
+    payload.fileDataUrl = draft.fileDataUrl;
+  }
+
+  try {
+    await setDoc(doc(db, 'training_modules', moduleId), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+
+  await appendLiveAuditLog(
+    adminUser,
+    'Training Module Uploaded',
+    clampString(draft.title, 140),
+    'confirmed',
+    `Published ${draft.category} module for ${draft.targetLocation} · ${draft.targetUnit} · ${draft.targetStage}.`
+  );
+}
+
+export async function updateLiveTrainingModule(
+  adminUser: UserAccount,
+  moduleId: string,
+  draft: TrainingModuleDraft,
+  isActive = true
+): Promise<void> {
+  const path = `training_modules/${moduleId}`;
+
+  const payload: Record<string, unknown> = {
+    title: clampString(draft.title, 140),
+    category: draft.category,
+    summary: clampString(draft.summary, 400),
+    content: clampString(draft.content, 8000),
+    targetLocation: clampString(draft.targetLocation, 120),
+    targetUnit: clampString(draft.targetUnit, 60),
+    targetStage: clampString(draft.targetStage, 60),
+    durationMinutes: Math.max(1, Math.min(480, Number(draft.durationMinutes) || 15)),
+    uploadedByName: clampString(adminUser.fullName, 100),
+    isActive,
+    updatedAt: serverTimestamp(),
+  };
+
+  const trimmedUrl = draft.resourceUrl.trim();
+  payload.resourceUrl = trimmedUrl ? trimmedUrl.slice(0, 500) : deleteField();
+
+  if (
+    draft.fileDataUrl &&
+    draft.fileName &&
+    draft.fileMimeType &&
+    draft.fileDataUrl.length <= MAX_TRAINING_FILE_DATA_URL_CHARS
+  ) {
+    payload.fileName = clampString(draft.fileName, 160);
+    payload.fileMimeType = clampString(draft.fileMimeType, 120);
+    payload.fileDataUrl = draft.fileDataUrl;
+  } else {
+    payload.fileName = deleteField();
+    payload.fileMimeType = deleteField();
+    payload.fileDataUrl = deleteField();
+  }
+
+  try {
+    await updateDoc(doc(db, 'training_modules', moduleId), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+
+  await appendLiveAuditLog(
+    adminUser,
+    'Training Module Updated',
+    clampString(draft.title, 140),
+    'reviewed',
+    `Admin updated training module (${draft.category}).`
+  );
+}
+
+export async function deleteLiveTrainingModule(
+  adminUser: UserAccount,
+  mod: TrainingModule
+): Promise<void> {
+  const path = `training_modules/${mod.id}`;
+  try {
+    await deleteDoc(doc(db, 'training_modules', mod.id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+
+  await appendLiveAuditLog(
+    adminUser,
+    'Training Module Deleted',
+    mod.title,
+    'reviewed',
+    `Admin removed safety training module (${mod.category}).`
+  );
+}
+
+// =========================================================================
+// Employee / Member Management
+// =========================================================================
 export interface EmployeeAssignmentUpdates {
   fullName: string;
   employeeId: string;
   jobTitle: string;
+  department: string;
   certificationCode: string;
-  assignedProjectId: string;
-  assignedSiteArea: string;
+  assignedLocationId: string;
+  assignedLocation: string;
+  assignedSubLocation: string;
+  assignedUnit: string;
+  assignedStage: string;
   shiftWindow: string;
   role: UserRole;
 }
@@ -906,28 +1302,46 @@ export interface EmployeeAssignmentUpdates {
 export async function updateLiveEmployeeAssignment(
   adminUser: UserAccount,
   targetUser: UserAccount,
-  updates: EmployeeAssignmentUpdates,
-  projectName: string
+  updates: EmployeeAssignmentUpdates
 ): Promise<void> {
   const userPath = `users/${targetUser.id}`;
   const cleanEmpId = sanitizeEmployeeId(updates.employeeId);
+  const cleanLocation = clampString(updates.assignedLocation, 120);
+  const cleanSubLocation = clampString(updates.assignedSubLocation, 120);
+  const cleanUnit = clampString(updates.assignedUnit, 60);
+  const cleanStage = clampString(updates.assignedStage, 60);
+  const siteArea = clampString(
+    formatLocationHierarchy({
+      location: cleanLocation,
+      subLocation: cleanSubLocation,
+      unit: cleanUnit,
+      stage: cleanStage,
+    }),
+    120
+  );
+
   try {
     await updateDoc(doc(db, 'users', targetUser.id), {
       fullName: clampString(updates.fullName, 100),
       employeeId: cleanEmpId,
       jobTitle: clampString(updates.jobTitle, 100),
+      department: clampString(updates.department, 100),
       certificationCode: clampString(updates.certificationCode, 120),
-      assignedProjectId: updates.assignedProjectId || 'unassigned',
-      assignedSiteArea: clampString(updates.assignedSiteArea, 120),
+      assignedLocationId: updates.assignedLocationId || 'unassigned',
+      assignedLocation: cleanLocation,
+      assignedSubLocation: cleanSubLocation,
+      assignedUnit: cleanUnit,
+      assignedStage: cleanStage,
+      assignedSiteArea: siteArea,
       shiftWindow: clampString(updates.shiftWindow, 80),
       role: updates.role,
+      profileCompleted: true,
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, userPath);
   }
 
-  // Sync /admins/{uid} grant document when role changes
   if (updates.role !== targetUser.role && targetUser.id !== adminUser.id) {
     const adminPath = `admins/${targetUser.id}`;
     try {
@@ -951,10 +1365,10 @@ export async function updateLiveEmployeeAssignment(
 
   await appendLiveAuditLog(
     adminUser,
-    'Employee Updated',
+    'Member Updated',
     `${clampString(updates.fullName, 100)} (${cleanEmpId})`,
     'reviewed',
-    `Updated profile/assignment: ${projectName} · ${clampString(updates.assignedSiteArea, 120)} (${updates.role}).`
+    `Updated allotment to ${siteArea} (${updates.role}).`
   );
 }
 
@@ -966,14 +1380,12 @@ export async function deleteLiveEmployee(
     throw new Error('You cannot delete your own active administrator account.');
   }
 
-  // Delete isolated private contact doc if present
   try {
     await deleteDoc(doc(db, 'users', targetUser.id, 'private', 'contact'));
   } catch {
     // Ignore if private contact did not exist
   }
 
-  // Delete admin grant doc if present
   if (targetUser.role === 'admin') {
     try {
       await deleteDoc(doc(db, 'admins', targetUser.id));
@@ -991,10 +1403,10 @@ export async function deleteLiveEmployee(
 
   await appendLiveAuditLog(
     adminUser,
-    'Employee Deleted',
+    'Member Deleted',
     `${targetUser.fullName} (${targetUser.employeeId})`,
     'reviewed',
-    'Admin removed employee profile and revoked access.'
+    'Admin removed member profile and revoked access.'
   );
 }
 
@@ -1003,18 +1415,48 @@ export async function updateLiveOwnProfile(
   updates: {
     fullName: string;
     jobTitle: string;
+    department: string;
+    shiftWindow: string;
     certificationCode: string;
     phone: string;
+    assignedLocationId: string;
+    assignedLocation: string;
+    assignedSubLocation: string;
+    assignedUnit: string;
+    assignedStage: string;
   }
 ): Promise<void> {
   const userPath = `users/${user.id}`;
   const contactPath = `users/${user.id}/private/contact`;
 
+  const cleanLocation = clampString(updates.assignedLocation, 120);
+  const cleanSubLocation = clampString(updates.assignedSubLocation, 120);
+  const cleanUnit = clampString(updates.assignedUnit, 60);
+  const cleanStage = clampString(updates.assignedStage, 60);
+  const siteArea = clampString(
+    formatLocationHierarchy({
+      location: cleanLocation,
+      subLocation: cleanSubLocation,
+      unit: cleanUnit,
+      stage: cleanStage,
+    }),
+    120
+  );
+
   try {
     await updateDoc(doc(db, 'users', user.id), {
       fullName: clampString(updates.fullName, 100),
       jobTitle: clampString(updates.jobTitle, 100),
+      department: clampString(updates.department, 100),
+      shiftWindow: clampString(updates.shiftWindow, 80),
       certificationCode: clampString(updates.certificationCode, 120),
+      assignedLocationId: updates.assignedLocationId || 'unassigned',
+      assignedLocation: cleanLocation,
+      assignedSubLocation: cleanSubLocation,
+      assignedUnit: cleanUnit,
+      assignedStage: cleanStage,
+      assignedSiteArea: siteArea,
+      profileCompleted: true,
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
@@ -1047,6 +1489,6 @@ export async function updateLiveOwnProfile(
     'Profile Updated',
     user.employeeId,
     'confirmed',
-    'Updated employee credentials and private contact information.'
+    `Updated job details and allotted observation location (${siteArea}).`
   );
 }
